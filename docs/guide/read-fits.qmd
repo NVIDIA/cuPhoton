@@ -5,7 +5,7 @@ Core's shared reader, `cuphoton.core.fits_io`, reads the images in a FITS file (
 **You need:**
 
 - cuPhoton with the CPU profile (@sec-install) for Astropy reads.
-- For GPU reads, the `gpu` profile and xDR's native extension (refer to "On a GPU" below).
+- For xDR reads, a CUDA 13-compatible NVIDIA GPU and driver, the `io` or `gpu` extra, and xDR's native extension (see "On a GPU" below).
 - FITS files with two-dimensional images. This page writes its own.
 
 ::: {.callout-note}
@@ -86,7 +86,7 @@ except ValueError as error:
     print(error)
 ```
 
-Without a GPU, `auto` falls back to Astropy and `xdr` raises. On a GPU host with xDR built, the same `auto` call reports `xdr`. Use `auto` in code that must run on both, and `xdr` when a silent CPU fallback hides a problem. cuPhoton never retries a failed read with the other reader.
+Without a GPU, `auto` falls back to Astropy and `xdr` raises. On a GPU host with xDR installed, the same `auto` call reports `xdr`. Use `auto` in code that must run on both, and `xdr` when a silent CPU fallback hides a problem. cuPhoton never retries a failed read with the other reader.
 
 ## Read a section
 
@@ -182,11 +182,18 @@ Astropy's default tile is one image row. For tile sizes, refer to the [xDR tile-
 
 ## On a GPU
 
-xDR needs the GPU environment from @sec-install and a native extension that you build from the checkout. The build needs a C++17 compiler, the CUDA and cuFile headers and a thread-safe CFITSIO, as the [xDR install notes](https://github.com/NVIDIA/cuPhoton/blob/main/docs/components/xdr.md#install) describe. From that prepared environment, build the extension and check that it loads:
+If you installed the release wheel with the `io` or `gpu` extra (@sec-install), the native FITS extension is ready to use.
+
+For an editable install, build the extension from the checkout after installing the extra. The build needs a C++17 compiler, CUDA and cuFile headers, and a thread-safe CFITSIO development installation. See the [xDR install notes](https://github.com/NVIDIA/cuPhoton/blob/main/docs/components/xdr.md#install).
 
 ```bash
 bash src/cuphoton/xdr/src/build.sh
-uv run --no-sync python -c "from cuphoton.xdr.nvcomp_batch import cpp_helper_available; print(cpp_helper_available())"
+```
+
+With either installation, run this check in the active cuPhoton environment. It prints `True` when the extension loads.
+
+```bash
+python -c "from cuphoton.xdr.nvcomp_batch import cpp_helper_available; print(cpp_helper_available())"
 ```
 
 Pass `device=True` to keep the pixels on the GPU. The arrays are ready when the call returns. `xdr_options` chooses how xDR decodes:
@@ -268,10 +275,10 @@ CPU runs of xFit, xPois and xRep turn `auto` into `astropy` before they read. Th
 : The HDU holds no image, a table or a cube. Run `inspect_fits_images` to find the image HDUs.
 
 `No module named 'cupy'`
-: `device=True` needs CuPy, even when Astropy decodes. Install the `gpu` profile.
+: `device=True` needs CuPy, even when Astropy decodes. Install the `io` or `gpu` extra.
 
 An explicit decoder or backend choice fails on a GPU host
-: The native extension may predate the requested choice. Rebuild it, as the [troubleshooting guide](https://github.com/NVIDIA/cuPhoton/blob/main/docs/troubleshooting.md#an-explicit-compression-choice-is-unavailable) describes. A `hardware` request also requires a supported device, compatible buffers and tile sizes.
+: The native extension may predate the requested choice. Check that your release supports the option. If you updated a source checkout, [rebuild its extension](https://github.com/NVIDIA/cuPhoton/blob/main/docs/troubleshooting.md#an-explicit-compression-choice-is-unavailable). A `hardware` request also requires a supported device, compatible buffers and tile sizes.
 
 ## Next steps
 

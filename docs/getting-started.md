@@ -14,16 +14,18 @@ also available for integration into an existing environment.
 
 ## Install a release
 
-Choose a published version from
-[Releases](https://github.com/NVIDIA/cuPhoton/releases) and follow its
-installation notes for available packages or a source checkout. For current
-development sources, use the checkout instructions below. Native FITS loading
-from a checkout requires an explicit [xDR source build](components/xdr.md#install).
+The PyPI release wheels for Linux x86-64 and ARM64 include xDR's native FITS
+extension. Install the `io` extra for xDR's GPU runtime dependencies.
+
+```bash
+python -m pip install 'cuphoton[io]'
+```
 
 Select the `photometry` extra for source detection, background estimation,
 and aperture photometry. It uses Photutils, which currently requires a C
-compiler and Python development headers on ARM64. The broader `gpu` profile
-includes `io` and `photometry`.
+compiler and Python development headers on ARM64. Choose `cuphoton[gpu]`
+for `io`, photometry, and PyTorch. See the
+[release notes](https://github.com/NVIDIA/cuPhoton/releases) for version-specific instructions.
 
 ## Clone and select a profile
 
