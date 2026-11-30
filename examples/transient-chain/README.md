@@ -87,6 +87,8 @@ median and its standard error, written under the same diagnostics key as `psf_wi
 `xfit.psf_sigma_px` is null that width is the one the uncertainty stage uses, and `summary.json`
 records it as `psf_sigma_px` with `psf_sigma_source: "stars"` (`"config"` for a configured width,
 `null` when no width is available).
+Without a width, accepted one-lobe fits supply their signed flux and fit error. On all other
+rows, `psf_flux` and its errors are NaN.
 
 ## Prerequisites
 
@@ -493,7 +495,7 @@ This is a limit on interpreting the dipole fit, not a switch of the forced-photo
 The PSF is a circular Gaussian of width `xfit.psf_sigma_px`, or of
 the width measured from the refine stage's stars when that key is null (`summary.json` records
 which, see above). Forced photometry requires a width measured independently of the candidate fits.
-Its `psf_flux_err` assumes the position and the PSF are fixed and
+For forced photometry, `psf_flux_err` assumes the position and the PSF are fixed and
 correct. The position is the fit's, measured on the same stamp, so the uncertainty is conditional on
 it; a fitted dipole width used as the PSF would make it far too small.
 
