@@ -184,7 +184,7 @@ Astropy's default tile is one image row. For tile sizes, refer to the [xDR tile-
 
 If you installed the release wheel with the `io` or `gpu` extra (@sec-install), the native FITS extension is ready to use.
 
-For an editable install, build the extension from the checkout after installing the extra. The build needs a C++17 compiler, CUDA and cuFile headers, and a thread-safe CFITSIO development installation. See the [xDR install notes](https://github.com/NVIDIA/cuPhoton/blob/main/docs/components/xdr.md#install).
+If you installed from a checkout with `uv sync` or `pip install -e`, build the extension from that checkout after installing the extra. The build needs a C++17 compiler, CUDA and cuFile headers, and a thread-safe CFITSIO development installation. See the [xDR install notes](https://github.com/NVIDIA/cuPhoton/blob/main/docs/components/xdr.md#install).
 
 ```bash
 bash src/cuphoton/xdr/src/build.sh

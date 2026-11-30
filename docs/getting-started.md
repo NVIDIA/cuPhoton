@@ -14,8 +14,9 @@ also available for integration into an existing environment.
 
 ## Install a release
 
-The PyPI release wheels for Linux x86-64 and ARM64 include xDR's native FITS
-extension. Install the `io` extra for xDR's GPU runtime dependencies.
+Install the base package from PyPI with `python -m pip install cuphoton`.
+The release wheels include xDR's native FITS extension. To use xDR on a GPU,
+select the `io` extra when you install the wheel.
 
 ```bash
 python -m pip install 'cuphoton[io]'
@@ -75,10 +76,9 @@ The extras are composable:
 | `dragon` | DragonHPC; Python 3.12 or 3.13 |
 | `viz` | Bokeh and Pillow |
 
-`uv sync` installs an editable Python package from the checkout. Selecting
-`io` or `gpu` installs the runtime dependencies but does not compile xDR.
-For native FITS loading, follow the
-[xDR source build instructions](components/xdr.md#native-extension-availability).
+For an editable checkout (`uv sync` or `pip install -e`), select `io` or
+`gpu` for the runtime dependencies. To read FITS files with xDR, also
+[build the native extension](components/xdr.md#native-extension-availability).
 The shared FITS reader can use Astropy without that extension; an explicit
 `--fits-reader xdr` requires the extension and a working GPU.
 
