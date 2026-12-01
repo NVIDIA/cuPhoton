@@ -53,6 +53,9 @@ imaging-pipeline-output/
 *.hdf5
 *.zarr/
 
+# Signed agent-skill evaluation fixtures (small synthetic files) are tracked.
+!/skills/*/evals/files/**
+
 # Split-out/private material
 papers/
 agents/
