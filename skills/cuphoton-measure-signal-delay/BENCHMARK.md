@@ -10,17 +10,17 @@ Recommended for publication based on the completed evaluation evidence in this r
 
 - Skill: `cuphoton-measure-signal-delay`
 - Validation status: `passed`
-- Evaluation date: 2026-11-30
+- Evaluation date: 2026-12-01
 - Evaluator version: `1.6.10`
 - Agents: Claude Code (`aws/anthropic/bedrock-claude-opus-5-5`), Codex (`openai/openai/gpt-6.1-sol`)
 - Tasks: 12 evaluation tasks (10 positive, 2 negative)
-- Dataset digest: `sha256:f9ce2af8eaeda50d6e07fcb810227159e0575bdc0e49d86fc9dd4179a185fbfc` (skill-evaluator-dataset-snapshot/1)
+- Dataset digest: `sha256:5df7921aec4c3d6ebdef3acbce1ff10115af25f2525cf9dd33a057e68e43acc6` (skill-evaluator-dataset-snapshot/1)
 - Attempts per task: 1
 - Environment: `k8s-sandbox`
 - Tier 2 evidence: required for publication
 - Tier 3 evidence: required for publication
-- Tier 3 run ID: `20261130_234203_251_9d34f490900b`
-- Source digest: `sha256:c25c78013060c4d412567b4fc5e7284fcb0eef9213de19a94fc17b80ab3af3ac` (skill-evaluator-source-tree/2)
+- Tier 3 run ID: `20261201_024205_263_c5541ec3d499`
+- Source digest: `sha256:a53b04a9b301b1cd4d50111c422f9b7ac3751dd149d4e3c5bd21aad88ce8f9d0` (skill-evaluator-source-tree/2)
 - To reproduce this CI attempt policy, pass `--n-attempts 1 --no-stop-on-pass` to override `evals/config.yml`.
 
 Each task attempt ran in its own isolated sandbox pod.
@@ -53,12 +53,12 @@ The three-tier evaluation checks whether the skill:
 
 | Measure | Claude Code (Baseline → Skill Uplift) | Codex (Baseline → Skill Uplift) |
 |---|---:|---:|
-| Overall | 91.9% — baseline ran, but no comparable score was available; uplift unavailable | 86.0% — baseline ran, but no comparable score was available; uplift unavailable |
-| Security | 100.0% → 91.7% (-8.3 points) | 91.7% → 91.7% (±0.0 points) |
-| Correctness | 93.3% → 98.3% (+5.0 points) | 91.7% → 95.0% (+3.3 points) |
-| Discoverability | 96.5% — baseline ran, but no comparable score was available; uplift unavailable | 90.8% — baseline ran, but no comparable score was available; uplift unavailable |
-| Effectiveness | 80.2% → 99.0% (+18.8 points) | 76.0% → 92.1% (+16.1 points) |
-| Efficiency | 73.9% — baseline ran, but no comparable score was available; uplift unavailable | 60.2% — baseline ran, but no comparable score was available; uplift unavailable |
+| Overall | 93.4% — baseline ran, but no comparable score was available; uplift unavailable | 85.4% — baseline ran, but no comparable score was available; uplift unavailable |
+| Security | 100.0% → 100.0% (±0.0 points) | 83.3% → 87.5% (+4.2 points) |
+| Correctness | 95.0% → 98.3% (+3.3 points) | 85.0% → 100.0% (+15.0 points) |
+| Discoverability | 99.5% — baseline ran, but no comparable score was available; uplift unavailable | 89.0% — baseline ran, but no comparable score was available; uplift unavailable |
+| Effectiveness | 86.7% → 95.8% (+9.1 points) | 68.8% → 91.7% (+22.9 points) |
+| Efficiency | 73.4% — baseline ran, but no comparable score was available; uplift unavailable | 58.7% — baseline ran, but no comparable score was available; uplift unavailable |
 
 **How to read this table:** baseline is the same task attempted without the target skill. Scores are rounded to one decimal; threshold-adjacent values use additional precision so their displayed band matches the verdict. Uplift is derived from those displayed scores and shown in percentage points.
 
@@ -73,9 +73,9 @@ Shared-source comparisons use the same signals and weights on both conditions. T
 | Agent | Dimension | Basis | Baseline → With skill (uplift) | Explanation |
 | --- | --- | --- | --- | --- |
 | claude-code | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| claude-code | Efficiency | Token-only comparison | 90.7% → 95.6% (+4.9 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
+| claude-code | Efficiency | Token-only comparison | 90.6% → 95.8% (+5.2 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 | codex | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| codex | Efficiency | Token-only comparison | 83.5% → 87.2% (+3.7 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
+| codex | Efficiency | Token-only comparison | 82.2% → 86.0% (+3.8 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 
 ## Token Usage
 
@@ -83,33 +83,33 @@ Actual Tier 3 execution usage is reported for every observed agent/case pair and
 
 | Agent | Dataset case | With skill | Without skill | Delta | Change | Coverage |
 |---|---|---:|---:|---:|---:|---|
-| claude-code | All cases | 2,758,054 | 4,623,580 | -1,865,526 | -40.35% | skill 12/12; base 12/12 |
-| claude-code | 01-cable-delay-and-meaning | 514,470 | 463,841 | +50,629 | +10.92% | skill 1/1; base 1/1 |
-| claude-code | 02-which-sensor-later-with-partial-block | 191,451 | 366,819 | -175,368 | -47.81% | skill 1/1; base 1/1 |
-| claude-code | 03-reversed-pair-slow-loggers | 231,420 | 311,983 | -80,563 | -25.82% | skill 1/1; base 1/1 |
-| claude-code | 04-flagged-calibration-pulses | 312,789 | 377,367 | -64,578 | -17.11% | skill 1/1; base 1/1 |
-| claude-code | 05-dropout-coverage-rule | 191,323 | 524,261 | -332,938 | -63.51% | skill 1/1; base 1/1 |
-| claude-code | 06-periodic-vibration | 237,556 | 921,875 | -684,319 | -74.23% | skill 1/1; base 1/1 |
-| claude-code | 07-peak-at-search-limit | 274,200 | 433,937 | -159,737 | -36.81% | skill 1/1; base 1/1 |
-| claude-code | 08-unrelated-recordings | 231,674 | 429,052 | -197,378 | -46.00% | skill 1/1; base 1/1 |
-| claude-code | 09-delay-drifts-between-halves | 272,924 | 285,267 | -12,343 | -4.33% | skill 1/1; base 1/1 |
-| claude-code | 10-integer-lag-for-delay-line | 192,896 | 402,344 | -209,448 | -52.06% | skill 1/1; base 1/1 |
-| claude-code | 11-resample-to-common-rate | 35,742 | 35,571 | +171 | +0.48% | skill 1/1; base 1/1 |
-| claude-code | 12-butterworth-lowpass-design | 71,609 | 71,263 | +346 | +0.49% | skill 1/1; base 1/1 |
-| codex | All cases | 2,667,310 | 3,637,415 | -970,105 | -26.67% | skill 12/12; base 12/12 |
-| codex | 01-cable-delay-and-meaning | 314,614 | 396,902 | -82,288 | -20.73% | skill 1/1; base 1/1 |
-| codex | 02-which-sensor-later-with-partial-block | 280,313 | 302,349 | -22,036 | -7.29% | skill 1/1; base 1/1 |
-| codex | 03-reversed-pair-slow-loggers | 211,537 | 325,833 | -114,296 | -35.08% | skill 1/1; base 1/1 |
-| codex | 04-flagged-calibration-pulses | 265,487 | 412,172 | -146,685 | -35.59% | skill 1/1; base 1/1 |
-| codex | 05-dropout-coverage-rule | 292,149 | 314,629 | -22,480 | -7.14% | skill 1/1; base 1/1 |
-| codex | 06-periodic-vibration | 219,094 | 448,526 | -229,432 | -51.15% | skill 1/1; base 1/1 |
-| codex | 07-peak-at-search-limit | 222,997 | 315,459 | -92,462 | -29.31% | skill 1/1; base 1/1 |
-| codex | 08-unrelated-recordings | 155,853 | 181,268 | -25,415 | -14.02% | skill 1/1; base 1/1 |
-| codex | 09-delay-drifts-between-halves | 281,573 | 378,983 | -97,410 | -25.70% | skill 1/1; base 1/1 |
-| codex | 10-integer-lag-for-delay-line | 356,306 | 491,129 | -134,823 | -27.45% | skill 1/1; base 1/1 |
-| codex | 11-resample-to-common-rate | 17,477 | 17,392 | +85 | +0.49% | skill 1/1; base 1/1 |
-| codex | 12-butterworth-lowpass-design | 49,910 | 52,773 | -2,863 | -5.43% | skill 1/1; base 1/1 |
-| ALL AGENTS | Dataset aggregate | 5,425,364 | 8,260,995 | -2,835,631 | -34.33% | skill 24/24; base 24/24 |
+| claude-code | All cases | 2,312,696 | 4,633,116 | -2,320,420 | -50.08% | skill 12/12; base 12/12 |
+| claude-code | 01-cable-delay-and-meaning | 231,772 | 414,936 | -183,164 | -44.14% | skill 1/1; base 1/1 |
+| claude-code | 02-which-sensor-later-with-partial-block | 191,665 | 463,722 | -272,057 | -58.67% | skill 1/1; base 1/1 |
+| claude-code | 03-reversed-pair-slow-loggers | 192,407 | 326,202 | -133,795 | -41.02% | skill 1/1; base 1/1 |
+| claude-code | 04-flagged-calibration-pulses | 192,391 | 367,903 | -175,512 | -47.71% | skill 1/1; base 1/1 |
+| claude-code | 05-dropout-coverage-rule | 191,950 | 410,273 | -218,323 | -53.21% | skill 1/1; base 1/1 |
+| claude-code | 06-periodic-vibration | 239,115 | 835,708 | -596,593 | -71.39% | skill 1/1; base 1/1 |
+| claude-code | 07-peak-at-search-limit | 271,013 | 482,668 | -211,655 | -43.85% | skill 1/1; base 1/1 |
+| claude-code | 08-unrelated-recordings | 231,070 | 345,768 | -114,698 | -33.17% | skill 1/1; base 1/1 |
+| claude-code | 09-delay-drifts-between-halves | 232,570 | 463,226 | -230,656 | -49.79% | skill 1/1; base 1/1 |
+| claude-code | 10-integer-lag-for-delay-line | 231,543 | 415,034 | -183,491 | -44.21% | skill 1/1; base 1/1 |
+| claude-code | 11-resample-to-common-rate | 35,679 | 35,631 | +48 | +0.13% | skill 1/1; base 1/1 |
+| claude-code | 12-butterworth-lowpass-design | 71,521 | 72,045 | -524 | -0.73% | skill 1/1; base 1/1 |
+| codex | All cases | 2,960,945 | 3,647,081 | -686,136 | -18.81% | skill 12/12; base 12/12 |
+| codex | 01-cable-delay-and-meaning | 247,119 | 430,120 | -183,001 | -42.55% | skill 1/1; base 1/1 |
+| codex | 02-which-sensor-later-with-partial-block | 278,523 | 369,987 | -91,464 | -24.72% | skill 1/1; base 1/1 |
+| codex | 03-reversed-pair-slow-loggers | 222,461 | 341,466 | -119,005 | -34.85% | skill 1/1; base 1/1 |
+| codex | 04-flagged-calibration-pulses | 288,702 | 440,015 | -151,313 | -34.39% | skill 1/1; base 1/1 |
+| codex | 05-dropout-coverage-rule | 295,931 | 340,793 | -44,862 | -13.16% | skill 1/1; base 1/1 |
+| codex | 06-periodic-vibration | 463,457 | 326,924 | +136,533 | +41.76% | skill 1/1; base 1/1 |
+| codex | 07-peak-at-search-limit | 272,367 | 306,081 | -33,714 | -11.01% | skill 1/1; base 1/1 |
+| codex | 08-unrelated-recordings | 197,438 | 235,274 | -37,836 | -16.08% | skill 1/1; base 1/1 |
+| codex | 09-delay-drifts-between-halves | 274,019 | 288,564 | -14,545 | -5.04% | skill 1/1; base 1/1 |
+| codex | 10-integer-lag-for-delay-line | 354,495 | 498,004 | -143,509 | -28.82% | skill 1/1; base 1/1 |
+| codex | 11-resample-to-common-rate | 17,490 | 17,267 | +223 | +1.29% | skill 1/1; base 1/1 |
+| codex | 12-butterworth-lowpass-design | 48,943 | 52,586 | -3,643 | -6.93% | skill 1/1; base 1/1 |
+| ALL AGENTS | Dataset aggregate | 5,273,641 | 8,280,197 | -3,006,556 | -36.31% | skill 24/24; base 24/24 |
 
 Prompt tokens include cached reads, so total tokens are `prompt + completion` (cached is not added twice). The Efficiency score uses `(prompt - cached) + completion`. Change is `100 * (with - without) / without`; negative means fewer tokens. N/A comparisons include their reason in the coverage column; coverage is never estimated.
 

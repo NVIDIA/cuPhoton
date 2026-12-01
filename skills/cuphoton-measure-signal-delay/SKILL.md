@@ -37,8 +37,10 @@ equal-length real vectors `a` and `b`, scalar `rate_hz` and a positive integer
 `a_valid` and `b_valid` mark usable samples. Choose a window that holds the
 signal feature and comfortably exceeds the largest plausible delay. Here each
 estimate uses 1,024-sample, non-overlapping windows. Choose the largest group
-of one to four windows that divides the available full windows evenly. Report
-any samples left after the last full window.
+of one to four windows that divides the available full windows evenly. For a
+drift or stability question, choose at least two independent intervals when
+the recording permits, and flag a pooled-only estimate as insufficient to
+check stability. Report any samples left after the last full window.
 
 ```python
 import numpy as np
