@@ -49,11 +49,9 @@ listed command can still need an extra or a GPU to run.
 The wheel holds neither the docs nor `examples/`. Read them from a checkout
 at the tag of the installed version. Take the version from the package
 metadata, use the repository URL in the block below as written, and never
-build a URL from user input. Reuse an existing directory only when it
-passes the `ok` test below, which checks its origin, its tag, and that no
-file was added or changed. Otherwise clone into a new temporary directory.
-Never turn off certificate verification to make the clone work.
-The clone is for reading only. Do not import, run, or install anything
+build a URL from user input. Fetch the release tag directly from this URL
+into a fresh temporary directory with TLS certificate verification enabled.
+The checkout is for reading only. Do not import, run, or install anything
 from it while routing. Running the transient chain from a checkout belongs
 to `cuphoton-run-transient-chain`.
 
@@ -68,12 +66,10 @@ matching tag. Ask which release to describe.
 VERSION=$(python -c "import importlib.metadata as m; print(m.version('cuphoton'))")
 : "${VERSION:?no cuphoton here, set VERSION to the release to describe}"
 URL=https://github.com/NVIDIA/cuPhoton
-DEST="${TMPDIR:-/tmp}/cuphoton-src-v$VERSION"
-ok() { [ "$(git -C "$DEST" remote get-url origin 2>/dev/null)" = "$URL" ] &&
-       [ "$(git -C "$DEST" describe --tags --exact-match 2>/dev/null)" = "v$VERSION" ] &&
-       [ -z "$(git -C "$DEST" status --porcelain --ignored 2>/dev/null)" ]; }
-[ -e "$DEST" ] && ! ok && DEST=$(mktemp -d)   # never reuse an unverified tree
-ok || git clone --depth 1 --branch "v$VERSION" "$URL" "$DEST"
+DEST=$(mktemp -d) &&
+git -C "$DEST" init -q &&
+git -C "$DEST" fetch --quiet --depth 1 "$URL" "refs/tags/v$VERSION" &&
+git -C "$DEST" checkout --quiet --detach FETCH_HEAD &&
 ls -d "$DEST/docs/guide/align.qmd" "$DEST/examples/xbeam"   # confirm each path you will cite
 ```
 
@@ -102,7 +98,7 @@ lists the entry points, examples, and multi-GPU commands for each row.
 | Record run measurements, dashboard | xLens | `xlens` | `monitor.qmd` |
 
 The optical steps chain in this order: read, align (xRep), subtract
-(xPois), detect (xPois `identify_residual_hotspots`), measure (xFit), then
+(xPois), detect (xPois `residual_hotspot_table`), measure (xFit), then
 optionally classify (xScan). `first-difference.qmd` runs that order on a
 CPU. A user can enter at any step with suitable arrays. xRay and xBeam are
 separate paths. xImage takes frames that xRep has already registered.
@@ -154,13 +150,18 @@ and state the requirement with each piece:
 - `cuphoton xfit` fits dipoles only. Single-source fits and forced PSF
   photometry are Python calls (`fit_single_sources`, `forced_psf_photometry`).
 - xScan scores candidates that already exist and ships no trained
-  checkpoint. Detection belongs to xPois.
+  checkpoint. For all connected regions above threshold use
+  `cuphoton.xpois.residual_hotspot_table(..., max_regions=None)`.
+  `identify_residual_hotspots` returns the strongest eight by default.
 - An xRep stack is a cube of separate resampled images. No `xrep` command
   and no stack call carries a variance plane. Route images that come with
   variance planes to `reproject_masked_array`.
 - `cuphoton.ximage.preprocess.coadd` combines exposures along the last
   axis as an equal-weight masked mean or median and returns the image
-  only. cuPhoton has no weighted coadd with a propagated variance map and
+  only. To exclude every flagged xRep sample, use `flags == 0` as
+  the valid mask. Move the exposure axis of both arrays from first to
+  last, e.g. `coadd(np.moveaxis(images, 0, -1), np.moveaxis(flags == 0, 0, -1))`.
+  cuPhoton has no weighted coadd with a propagated variance map and
   no coadd command. xImage is a reconstruction that needs a PSF and a
   variance plane per frame and returns no output variance.
 - xRep's FITS route (the `xrep` commands, `reproject_fits`,

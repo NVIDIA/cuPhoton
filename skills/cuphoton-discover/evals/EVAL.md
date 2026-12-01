@@ -60,11 +60,10 @@ a checkout of the `v0.2.2` tag. It has four parts:
   route against the array API, the coadd function, the xScan requirements,
   and the absence of a plate solver, a lens model, and a checkpoint. The
   next section runs the same checks in short form.
-- Part 3 runs the checkout block of `SKILL.md` against a missing
-  directory, a verified tree, a tree with an untracked file, a tree with an
-  ignored file, a directory at tag `v0.2.1`, an empty version, a version
-  set by hand, and a development version. Only the verified tree is reused.
-  The empty version stops before any clone.
+- Part 3 of the original verifier checked when a cached checkout could be
+  reused. The current checkout block fetches the official tag into a new
+  directory on every run. The check below covers repeated requests for
+  the same release and an empty version.
 - Part 4 runs every block of the next section from the skill directory and
   compares what it prints with the text quoted below the block.
 
@@ -205,8 +204,11 @@ propagated = reproject_masked_array(source, ones, np.zeros(source.shape, bool), 
 print("variance resampled as an image:", round(float(np.nanmedian(as_image)), 3))
 print("variance from reproject_masked_array:", round(float(np.nanmedian(propagated)), 3))
 
-samples, last_masked = np.array([[[1.0, 5.0, 12.0]]]), np.array([[[1.0, 1.0, 0.0]]])
-print("coadd mean, median:", coadd(samples, last_masked, method="mean").item(), coadd(samples, last_masked, method="median").item())
+images = np.array([1.0, 5.0, 12.0]).reshape(3, 1, 1)
+flags = np.array([0, 0, 8]).reshape(3, 1, 1)
+samples = np.moveaxis(images, 0, -1)
+valid = np.moveaxis(flags == 0, 0, -1)
+print("coadd mean, median:", coadd(samples, valid, method="mean").item(), coadd(samples, valid, method="median").item())
 print("coadd mean with variances 1, 100, 1:", coadd(samples, 1, np.array([[[1.0, 100.0, 1.0]]]), method="mean").item())
 PY
 WORK=$(mktemp -d)
@@ -287,6 +289,26 @@ threshold_sigma: 5.0, max_regions: 8,
 1
 ```
 
+For case 01, compare the complete table with the default review list on
+sixteen isolated residual peaks above the five-sigma threshold.
+
+```bash
+python - <<'PYTHON'
+import numpy as np
+from cuphoton.xpois import identify_residual_hotspots, residual_hotspot_table
+
+residual = np.zeros((20, 20))
+residual[2:18:4, 2:18:4] = 10.0
+table = residual_hotspot_table(residual, robust_sigma=1.0, max_regions=None)
+review = identify_residual_hotspots(residual, robust_sigma=1.0)
+print(len(table["peak_y"]), len(review))
+PYTHON
+```
+
+```text
+16 8
+```
+
 Paths and tag URLs in the expected outputs, against a clone of the tag
 (all positive cases). The other lines are the import-path line of
 `launch.py`, the number of checkpoint files in the tree, and the number of
@@ -317,24 +339,27 @@ grep -rIil -E "plate[ -]solv|astrometry\.net|gravitational|lens model" "$SRC/doc
 0
 ```
 
-The checkout block of `SKILL.md`. The counts are clones made: one for a
-missing directory, none for the verified tree, one after a file is added.
-The last line shows that an empty version stops with the message:
+Run the checkout block of `SKILL.md` twice and confirm it reads the same
+release in two different directories. An empty version should stop before
+the fetch.
 
 ```bash
 export TMPDIR=$(mktemp -d)
 sed -n '/^VERSION=/,/^ls -d/p' SKILL.md > "$TMPDIR/snippet.sh"
-bash "$TMPDIR/snippet.sh" 2>&1 | grep -c "Cloning into"
-bash "$TMPDIR/snippet.sh" 2>&1 | grep -c "Cloning into"
-touch "$TMPDIR/cuphoton-src-v0.2.2/docs/guide/planted.qmd"
-bash "$TMPDIR/snippet.sh" 2>&1 | grep -c "Cloning into"
+(
+  set -e
+  . "$TMPDIR/snippet.sh" >/dev/null
+  first=$DEST
+  . "$TMPDIR/snippet.sh" >/dev/null
+  test "$first" != "$DEST"
+  test "$(git -C "$first" rev-parse HEAD)" = "$(git -C "$DEST" rev-parse HEAD)"
+  echo "same release, separate checkouts"
+)
 sed '1s/.*/VERSION=/' "$TMPDIR/snippet.sh" | bash 2>&1 | grep -c "set VERSION to the release to describe"
 ```
 
 ```text
-1
-0
-1
+same release, separate checkouts
 1
 ```
 
