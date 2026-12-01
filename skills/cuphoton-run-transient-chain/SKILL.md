@@ -118,6 +118,11 @@ nothing.
 
 ## Check the inputs on a CPU
 
+The preflight checks required keys and paths for all selections. It decodes one
+target and reference pair, starting with the first. Set `SELECTION_INDEX` to the
+zero-based index of another pair to check its HDUs, masks, variance and WCS.
+Check a representative pair for each distinct file layout and grid.
+
 ```python
 import json, os, sys
 from pathlib import Path
@@ -132,7 +137,9 @@ spec = prepare_workload(Path("selections.json"), Path("chain.yaml"), None)
 print(spec.manifest_payload["items"])
 cfg = load_config("chain.yaml")
 adapter = make_adapter(cfg["survey"])
-entry = json.loads(Path("selections.json").read_text())["selections"][0]
+index = int(os.environ.get("SELECTION_INDEX", "0"))
+entry = json.loads(Path("selections.json").read_text())["selections"][index]
+print("Checking selection", index, entry)
 reader = PlaneReader("astropy", device=False)
 target = adapter.load_target(entry, reader)
 provider = adapter.template(entry, target, reader,
