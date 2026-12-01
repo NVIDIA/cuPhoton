@@ -62,11 +62,14 @@ mask definition. This example assumes extensions named SCI, VAR and DQ, a templa
 in HDU 2, flux per pixel, and bit value 1 reserved for missing coverage. When
 extension names repeat, select the science, variance and mask for the same detector
 and extension version. The example assumes both WCS solutions are fully described
-in their headers. The CLI assumes the same. A `CPDIS` lookup table on an input or
+in their headers. For VAR or DQ without a celestial WCS, confirm from the instrument
+documentation that the extension shares the SCI pixel grid. The CLI also assumes
+header-only WCS solutions. A `CPDIS` lookup table on an input or
 the destination raises an error, and a `D2IMDIS` table is ignored without a
 warning. In Python, build such a WCS with `WCS(header, fobj=hdul)`.
 
 ```python
+import numpy as np
 from astropy.io import fits
 from astropy.wcs import WCS
 from cuphoton.xrep import (
@@ -76,9 +79,22 @@ from cuphoton.xrep import (
 target = fits.getheader("template.fits", 2)
 with fits.open("a.fits", memmap=False) as src:
     sci, var, dq = src["SCI"], src["VAR"], src["DQ"]
+    science_wcs = WCS(sci.header, fobj=src).celestial
+    ny, nx = sci.shape
+    x = np.array([0, nx - 1, 0, nx - 1, (nx - 1) / 2])
+    y = np.array([0, 0, ny - 1, ny - 1, (ny - 1) / 2])
+    sky = science_wcs.pixel_to_world(x, y)
+    for aux in (var, dq):
+        if aux.shape != sci.shape:
+            raise ValueError(f"{aux.name} and SCI have different shapes")
+        aux_wcs = WCS(aux.header, fobj=src)
+        if aux_wcs.has_celestial:
+            ax, ay = aux_wcs.celestial.world_to_pixel(sky)
+            if not np.all(np.hypot(ax - x, ay - y) <= 0.01):
+                raise ValueError(f"{aux.name} and SCI differ by more than 0.01 pixel")
     spec = ReprojectionSpec(
         mapping=make_wcs_pair_transform(
-            WCS(target).celestial, WCS(sci.header).celestial,
+            WCS(target).celestial, science_wcs,
         ),
         output_bbox=BBox(0, 0, target["NAXIS1"], target["NAXIS2"]),
         mapping_grid_step=1, area_scaling=True, invalid_mask_value=1,
