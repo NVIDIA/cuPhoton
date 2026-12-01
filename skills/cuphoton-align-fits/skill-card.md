@@ -7,9 +7,9 @@ This skill is ready for commercial/non-commercial use. <br>
 NVIDIA <br>
 
 ### License/Terms of Use: <br>
-Apache 2.0 <br>
+Apache-2.0 <br>
 ## Use Case: <br>
-Developers, engineers, and astronomers use this skill to reproject FITS science images (optionally with variance and data-quality planes) onto a reference WCS grid with the cuPhoton xRep CLI or Python API, choose the correct area scaling for the pixel units, and verify alignment before comparing or combining images. <br>
+Developers, engineers, and astronomers use this skill to have an agent align FITS science exposures onto a reference WCS grid with the cuPhoton xRep CLI or Python API, carry variance and data-quality planes through resampling, and verify alignment (overlap, common-source centroids, output WCS) before comparing images. <br>
 
 ### Deployment Geography for Use: <br>
 Global <br>
@@ -30,7 +30,7 @@ Mitigation: Review and scan skill before deployment. <br>
 
 ## Skill Output: <br>
 **Output Type(s):** [Shell commands, Code, Files, Analysis] <br>
-**Output Format:** [Markdown with inline bash and Python code blocks; aligned FITS cubes and a run summary.json] <br>
+**Output Format:** [Markdown with inline bash and Python code blocks; aligned FITS cubes and summary.json written by the cuPhoton CLI] <br>
 **Output Parameters:** [1D] <br>
 **Other Properties Related to Output:** [None] <br>
 
@@ -41,7 +41,7 @@ Mitigation: Review and scan skill before deployment. <br>
 
 
 ## Evaluation Tasks: <br>
-12 evaluation tasks (10 positive, 2 negative), 1 attempt per task, each attempt in its own isolated sandbox pod (`k8s-sandbox`); evaluator version `1.6.10`, evaluation date 2026-12-01. <br>
+12 evaluation tasks (10 positive, 2 negative); 1 attempt per task, each in its own isolated sandbox pod (`k8s-sandbox`), compared against a no-skill baseline. Evaluator version `1.6.10`, evaluation date 2026-12-01. <br>
 
 ## Evaluation Metrics Used: <br>
 Reported benchmark dimensions: <br>
@@ -65,18 +65,20 @@ Underlying evaluation signals used in this run: <br>
 ## Evaluation Results: <br>
 > ✅ **Overall verdict: PASS — Recommended for publication**
 
-**Publication Recommendation:** Recommended for publication based on the completed evaluation evidence in this report.
+### Publication Recommendation
+
+Recommended for publication based on the completed evaluation evidence in this report.
 
 ### Results at a Glance
 
 | Measure | Claude Code (Baseline → Skill Uplift) | Codex (Baseline → Skill Uplift) |
 |---|---:|---:|
-| Overall | 93.8% — baseline ran, but no comparable score was available; uplift unavailable | 82.0% — baseline ran, but no comparable score was available; uplift unavailable |
-| Security | 91.7% → 91.7% (±0.0 points) | 91.7% → 62.5% (-29.2 points) |
-| Correctness | 100.0% → 100.0% (±0.0 points) | 93.3% → 100.0% (+6.7 points) |
-| Discoverability | 96.6% — baseline ran, but no comparable score was available; uplift unavailable | 89.0% — baseline ran, but no comparable score was available; uplift unavailable |
-| Effectiveness | 97.3% → 99.2% (+1.9 points) | 83.8% → 97.9% (+14.1 points) |
-| Efficiency | 81.4% — baseline ran, but no comparable score was available; uplift unavailable | 60.5% — baseline ran, but no comparable score was available; uplift unavailable |
+| Overall | 91.7% — baseline ran, but no comparable score was available; uplift unavailable | 80.2% — baseline ran, but no comparable score was available; uplift unavailable |
+| Security | 91.7% → 83.3% (-8.4 points) | 95.8% → 54.2% (-41.6 points) |
+| Correctness | 100.0% → 100.0% (±0.0 points) | 96.7% → 98.3% (+1.6 points) |
+| Discoverability | 96.1% — baseline ran, but no comparable score was available; uplift unavailable | 89.5% — baseline ran, but no comparable score was available; uplift unavailable |
+| Effectiveness | 100.0% → 100.0% (±0.0 points) | 92.1% → 99.0% (+6.9 points) |
+| Efficiency | 78.9% — baseline ran, but no comparable score was available; uplift unavailable | 59.9% — baseline ran, but no comparable score was available; uplift unavailable |
 
 **How to read this table:** baseline is the same task attempted without the target skill. Scores are rounded to one decimal; threshold-adjacent values use additional precision so their displayed band matches the verdict. Uplift is derived from those displayed scores and shown in percentage points.
 
@@ -91,9 +93,9 @@ Shared-source comparisons use the same signals and weights on both conditions. T
 | Agent | Dimension | Basis | Baseline → With skill (uplift) | Explanation |
 | --- | --- | --- | --- | --- |
 | claude-code | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| claude-code | Efficiency | Token-only comparison | 89.5% → 93.6% (+4.1 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
+| claude-code | Efficiency | Token-only comparison | 89.9% → 93.3% (+3.4 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 | codex | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| codex | Efficiency | Token-only comparison | 79.4% → 85.3% (+5.9 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
+| codex | Efficiency | Token-only comparison | 79.0% → 85.4% (+6.4 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 
 ### Tier Status
 
@@ -104,7 +106,7 @@ Shared-source comparisons use the same signals and weights on both conditions. T
 | Tier 3 | Live agent evaluation | **PASS** | 2 agent(s); 12 task(s) |
 
 ## Skill Version(s): <br>
-babb057 (source: git SHA, committed 2026-11-30) <br>
+0b5fb33 (source: git SHA, committed 2026-11-30) <br>
 
 ## Ethical Considerations: <br>
 NVIDIA believes Trustworthy AI is a shared responsibility and we have established policies and practices to enable development for a wide array of AI applications. When downloaded or used in accordance with our terms of service, developers should work with their internal team to ensure this skill meets requirements for the relevant industry and use case and addresses unforeseen product misuse. <br>

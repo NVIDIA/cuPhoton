@@ -62,8 +62,9 @@ mask definition. This example assumes extensions named SCI, VAR and DQ, a templa
 in HDU 2, flux per pixel, and bit value 1 reserved for missing coverage. When
 extension names repeat, select the science, variance and mask for the same detector
 and extension version. The example assumes both WCS solutions are fully described
-in their headers. xRep does not support lookup-table distortions in a destination
-WCS.
+in their headers. The CLI assumes the same. A `CPDIS` lookup table on an input or
+the destination raises an error, and a `D2IMDIS` table is ignored without a
+warning. In Python, build such a WCS with `WCS(header, fobj=hdul)`.
 
 ```python
 from astropy.io import fits
@@ -86,7 +87,9 @@ with fits.open("a.fits", memmap=False) as src:
 ```
 
 Use a variance plane in squared science units and an integer or boolean mask on the
-science grid. The result holds `image`, `variance` and `mask`. Mask bits propagate
+science grid. A boolean mask stays boolean. To distinguish missing coverage, choose
+an integer dtype wide enough for every input flag and the footprint bit. The result
+holds `image`, `variance` and `mask`. Mask bits propagate
 by bitwise OR over contributing pixels. Flagged source values still enter the
 interpolation. Apply the relevant bits of the output mask before measuring the
 aligned images. The variance uses squared interpolation
