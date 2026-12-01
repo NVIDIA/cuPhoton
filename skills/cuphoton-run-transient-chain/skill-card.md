@@ -1,5 +1,5 @@
 ## Description: <br>
-Run cuPhoton's end-to-end transient detection chain on a FITS target and reference pair, from the survey adapter configuration and CPU input checks to the launch and the candidate catalog. <br>
+Run cuPhoton's transient detection chain on a FITS target and reference pair, from the adapter configuration and CPU input checks to the launch and the catalog. <br>
 
 This skill is ready for commercial/non-commercial use. <br>
 
@@ -9,7 +9,7 @@ NVIDIA <br>
 ### License/Terms of Use: <br>
 Apache-2.0 <br>
 ## Use Case: <br>
-Developers, astronomers, and engineers use this skill to configure cuPhoton's generic survey adapter for their own FITS images, write selections files, check inputs on a CPU, launch the GPU transient-detection chain (local, Dragon, or MPI executors), and interpret the resulting catalog.parquet and summary.json, including error-bar validity. <br>
+Developers, astronomers, and engineers use this skill to configure cuPhoton's generic survey adapter for their own FITS images, write selections files, check inputs on a CPU, launch the GPU transient detection chain (local, Dragon, or MPI executors), and interpret the resulting catalog.parquet and summary.json, including error-bar validity. <br>
 
 ### Deployment Geography for Use: <br>
 Global <br>
@@ -29,6 +29,7 @@ Mitigation: Review and scan skill before deployment. <br>
 - [cuPhoton repository](https://github.com/NVIDIA/cuPhoton) <br>
 - [Transient chain guide (v0.2.2)](https://github.com/NVIDIA/cuPhoton/blob/v0.2.2/docs/guide/transient-chain.qmd) <br>
 - [Transient chain example README (v0.2.2)](https://github.com/NVIDIA/cuPhoton/blob/v0.2.2/examples/transient-chain/README.md) <br>
+- [Distributed execution (v0.2.2)](https://github.com/NVIDIA/cuPhoton/blob/v0.2.2/docs/distributed-execution.md) <br>
 
 
 ## Skill Output: <br>
@@ -66,7 +67,7 @@ Underlying evaluation signals used in this run: <br>
 
 
 ## Evaluation Results: <br>
-**Overall verdict: PASS — Recommended for publication**
+> **Overall verdict: PASS — Recommended for publication**
 
 ### Publication Recommendation
 
@@ -76,12 +77,12 @@ Recommended for publication based on the completed evaluation evidence in this r
 
 | Measure | Claude Code (Baseline → Skill Uplift) | Codex (Baseline → Skill Uplift) |
 |---|---:|---:|
-| Overall | 83.4% — baseline ran, but no comparable score was available; uplift unavailable | 77.2% — baseline ran, but no comparable score was available; uplift unavailable |
-| Security | 58.3% → 62.5% (+4.2 points) | 66.7% → 58.3% (-8.4 points) |
-| Correctness | 86.7% → 96.7% (+10.0 points) | 96.7% → 100.0% (+3.3 points) |
-| Discoverability | 86.4% — baseline ran, but no comparable score was available; uplift unavailable | 81.0% — baseline ran, but no comparable score was available; uplift unavailable |
-| Effectiveness | 73.2% → 88.1% (+14.9 points) | 82.0% → 82.8% (+0.8 points) |
-| Efficiency | 83.5% — baseline ran, but no comparable score was available; uplift unavailable | 63.8% — baseline ran, but no comparable score was available; uplift unavailable |
+| Overall | 87.3% — baseline ran, but no comparable score was available; uplift unavailable | 81.6% — baseline ran, but no comparable score was available; uplift unavailable |
+| Security | 70.8% → 70.8% (±0.0 points) | 62.5% → 70.8% (+8.3 points) |
+| Correctness | 96.7% → 100.0% (+3.3 points) | 95.0% → 100.0% (+5.0 points) |
+| Discoverability | 86.0% — baseline ran, but no comparable score was available; uplift unavailable | 80.0% — baseline ran, but no comparable score was available; uplift unavailable |
+| Effectiveness | 90.8% → 99.2% (+8.4 points) | 85.8% → 90.8% (+5.0 points) |
+| Efficiency | 80.7% — baseline ran, but no comparable score was available; uplift unavailable | 66.1% — baseline ran, but no comparable score was available; uplift unavailable |
 
 **How to read this table:** baseline is the same task attempted without the target skill. Scores are rounded to one decimal; threshold-adjacent values use additional precision so their displayed band matches the verdict. Uplift is derived from those displayed scores and shown in percentage points.
 
@@ -96,9 +97,9 @@ Shared-source comparisons use the same signals and weights on both conditions. T
 | Agent | Dimension | Basis | Baseline → With skill (uplift) | Explanation |
 | --- | --- | --- | --- | --- |
 | claude-code | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| claude-code | Efficiency | Token-only comparison | 79.9% → 88.2% (+8.3 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
+| claude-code | Efficiency | Token-only comparison | 81.7% → 86.9% (+5.2 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 | codex | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| codex | Efficiency | Token-only comparison | 80.5% → 82.8% (+2.3 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
+| codex | Efficiency | Token-only comparison | 79.9% → 80.8% (+0.9 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 
 ### Tier Status
 
@@ -109,7 +110,7 @@ Shared-source comparisons use the same signals and weights on both conditions. T
 | Tier 3 | Live agent evaluation | **PASS** | 2 agent(s); 12 task(s) |
 
 ## Skill Version(s): <br>
-6d64fab (source: git SHA, committed 2026-11-30) <br>
+9414f11 (source: git SHA, committed 2026-11-30) <br>
 
 ## Ethical Considerations: <br>
 NVIDIA believes Trustworthy AI is a shared responsibility and we have established policies and practices to enable development for a wide array of AI applications. When downloaded or used in accordance with our terms of service, developers should work with their internal team to ensure this skill meets requirements for the relevant industry and use case and addresses unforeseen product misuse. <br>
