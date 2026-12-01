@@ -204,8 +204,8 @@ BUDGET_COLUMNS: dict[str, tuple[str, str, str]] = {
     "sky_err_source": (
         "object",
         "uq",
-        "provenance of sky_err_arcsec (uq.sky_astrometry_source; None when "
-        "null)",
+        "provenance of sky_err_arcsec (uq.sky_astrometry_source; missing "
+        "when null)",
     ),
     **{
         f"source_{a}{suffix}": (
@@ -357,6 +357,37 @@ def finish_table(
         df[k] = pd.Series([v] * n, dtype=object)
     df["astrometry"] = pd.Series([astrometry] * n, dtype=object)
     return df
+
+
+def write_parquet(df, path, identity_columns: Mapping[str, Any]) -> None:
+    """Write a catalog whose Arrow column types do not depend on its rows.
+
+    pandas infers the Arrow type of a text column from its values. A column
+    with no rows, or with only missing values, is then written as ``null``
+    and does not concatenate with the same column of another item. Here a
+    text column is always ``string`` and a numeric column keeps the dtype
+    that ``finish_table`` gave it. An identity extra takes the type of its
+    value, and ``null`` when the selection gave none.
+    """
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    fields = []
+    for name in df.columns:
+        dtype = df[name].dtype
+        if name in identity_columns and not isinstance(
+            identity_columns[name], str
+        ):
+            kind = pa.scalar(identity_columns[name]).type
+        elif dtype.kind in "biuf":
+            kind = pa.from_numpy_dtype(dtype)
+        else:
+            kind = pa.string()
+        fields.append(pa.field(name, kind))
+    table = pa.Table.from_pandas(
+        df, schema=pa.schema(fields), preserve_index=False
+    )
+    pq.write_table(table, path)
 
 
 def markdown_table(
