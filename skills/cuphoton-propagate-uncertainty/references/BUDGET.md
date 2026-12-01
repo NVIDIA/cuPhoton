@@ -148,5 +148,8 @@ includes its noise can therefore score below 1 with correct bars.
 reports counts, match fractions, and the largest relative difference of
 `peak_abs_sigma`, `pixel_count` and the nine dipole-fit columns. The report
 holds no flux, no error column and no normalized residual. For pulls against a
-reference with its own errors, match the rows yourself and divide each
-difference by the quadrature of both errors.
+reference with its own errors, match individual rows in the same units. For independent errors
+the pull is `(q_a - q_b) / sqrt(var_a + var_b)`. If the catalogs share exposures,
+a template, or a calibration, the variance of the difference is
+`var_a + var_b - 2 * cov(a, b)`. If the covariance is unknown or the difference
+variance is zero, report the differences without interpreting their pull width.

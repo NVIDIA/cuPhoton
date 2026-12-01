@@ -236,7 +236,7 @@ in [references/BUDGET.md](references/BUDGET.md).
 |---|---|---|
 | Pulls on injected sources | inject known fluxes, measure them as the candidates are measured, take `(measured - true) / error` | width near 1 and mean near 0 for calibrated errors |
 | Repeat test | `repeat_catalogs.py` on per-item catalogs of repeated exposures | positions only, `psf_flux` is not scored. Chi-square per degree of freedom near 1, per arm with one term removed |
-| Reference catalog | `compare_catalogs.py --ours ... --reference ...` | counts, match fractions and the largest relative difference of the dipole parameters per item. For pulls, match the rows yourself and divide each difference by the quadrature of both errors |
+| Reference catalog | `compare_catalogs.py --ours ... --reference ...` | counts, match fractions and the largest relative difference of the dipole parameters per item. For pulls, match individual rows. Add their variances only for independent errors. For shared data, include covariance as described in [the budget reference](references/BUDGET.md#checking-scripts) |
 
 A pull width above 1 points to missing variance, such as covariance, gain, read
 noise, PSF or background. Below 1 points to noise counted twice, selection, or
