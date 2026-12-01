@@ -52,7 +52,7 @@ inventory. A section uses zero-based, stop-exclusive, unit-step slices in
 ```python
 def select(name, version):
     matches = [p for p in planes if p.header.get("EXTNAME") == name
-               and p.header.get("EXTVER") == version]
+               and p.header.get("EXTVER", 1) == version]
     if len(matches) != 1:
         raise ValueError(f"Expected one {name} version {version}, found {len(matches)}")
     return matches[0]

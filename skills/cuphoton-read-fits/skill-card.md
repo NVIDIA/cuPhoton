@@ -9,7 +9,7 @@ NVIDIA <br>
 ### License/Terms of Use: <br>
 Apache 2.0 <br>
 ## Use Case: <br>
-Developers, engineers, and astronomers use this skill to inventory 2-D image HDUs in FITS files, read selected science and quality planes or bounded pixel cutouts with cuPhoton, and explain which reader (Astropy or xDR) decoded the request and why. <br>
+Developers, engineers, and astronomers use this skill to inventory 2-D image HDUs in FITS files, read selected science and quality planes or zero-based pixel cutouts with cuPhoton, and explain which reader (Astropy or GPU-accelerated xDR) ran and why. <br>
 
 ### Deployment Geography for Use: <br>
 Global <br>
@@ -41,7 +41,7 @@ Mitigation: Review and scan skill before deployment. <br>
 
 
 ## Evaluation Tasks: <br>
-12 evaluation tasks (10 positive, 2 negative), 1 attempt per task, each task attempt run in its own isolated sandbox pod (`k8s-sandbox`); each task also attempted without the skill as a baseline. <br>
+12 evaluation tasks (10 positive, 2 negative), 1 attempt per task, each task attempt run in its own isolated sandbox pod (environment `k8s-sandbox`); each task also attempted without the skill as a baseline. Evaluator version `1.6.10`, evaluation date 2026-12-01. <br>
 
 ## Evaluation Metrics Used: <br>
 Reported benchmark dimensions: <br>
@@ -63,7 +63,7 @@ Underlying evaluation signals used in this run: <br>
 
 
 ## Evaluation Results: <br>
-**Overall verdict: PASS — Recommended for publication**
+> ✅ **Overall verdict: PASS — Recommended for publication**
 
 ### Publication Recommendation
 
@@ -73,12 +73,12 @@ Recommended for publication based on the completed evaluation evidence in this r
 
 | Measure | Claude Code (Baseline → Skill Uplift) | Codex (Baseline → Skill Uplift) |
 |---|---:|---:|
-| Overall | 92.6% — baseline ran, but no comparable score was available; uplift unavailable | 86.4% — baseline ran, but no comparable score was available; uplift unavailable |
-| Security | 100.0% → 91.7% (-8.3 points) | 75.0% → 83.3% (+8.3 points) |
-| Correctness | 100.0% → 100.0% (±0.0 points) | 100.0% → 100.0% (±0.0 points) |
-| Discoverability | 97.0% — baseline ran, but no comparable score was available; uplift unavailable | 90.0% — baseline ran, but no comparable score was available; uplift unavailable |
-| Effectiveness | 100.0% → 99.3% (-0.7 points) | 98.3% → 99.2% (+0.9 points) |
-| Efficiency | 75.0% — baseline ran, but no comparable score was available; uplift unavailable | 59.7% — baseline ran, but no comparable score was available; uplift unavailable |
+| Overall | 93.0% — baseline ran, but no comparable score was available; uplift unavailable | 85.3% — baseline ran, but no comparable score was available; uplift unavailable |
+| Security | 91.7% → 100.0% (+8.3 points) | 66.7% → 75.0% (+8.3 points) |
+| Correctness | 100.0% → 96.7% (-3.3 points) | 100.0% → 100.0% (±0.0 points) |
+| Discoverability | 97.5% — baseline ran, but no comparable score was available; uplift unavailable | 90.0% — baseline ran, but no comparable score was available; uplift unavailable |
+| Effectiveness | 100.0% → 93.8% (-6.2 points) | 94.5% → 100.0% (+5.5 points) |
+| Efficiency | 77.1% — baseline ran, but no comparable score was available; uplift unavailable | 61.5% — baseline ran, but no comparable score was available; uplift unavailable |
 
 **How to read this table:** baseline is the same task attempted without the target skill. Scores are rounded to one decimal; threshold-adjacent values use additional precision so their displayed band matches the verdict. Uplift is derived from those displayed scores and shown in percentage points.
 
@@ -93,9 +93,9 @@ Shared-source comparisons use the same signals and weights on both conditions. T
 | Agent | Dimension | Basis | Baseline → With skill (uplift) | Explanation |
 | --- | --- | --- | --- | --- |
 | claude-code | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| claude-code | Efficiency | Token-only comparison | 93.6% → 96.3% (+2.7 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
+| claude-code | Efficiency | Token-only comparison | 93.2% → 96.1% (+2.9 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 | codex | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| codex | Efficiency | Token-only comparison | 87.2% → 89.3% (+2.1 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
+| codex | Efficiency | Token-only comparison | 86.0% → 89.5% (+3.5 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 
 ### Tier Status
 
@@ -106,7 +106,7 @@ Shared-source comparisons use the same signals and weights on both conditions. T
 | Tier 3 | Live agent evaluation | **PASS** | 2 agent(s); 12 task(s) |
 
 ## Skill Version(s): <br>
-68c58bb (source: git SHA, committed 2026-11-30) <br>
+3b89eba (source: git SHA, committed 2026-11-30) <br>
 
 ## Ethical Considerations: <br>
 NVIDIA believes Trustworthy AI is a shared responsibility and we have established policies and practices to enable development for a wide array of AI applications. When downloaded or used in accordance with our terms of service, developers should work with their internal team to ensure this skill meets requirements for the relevant industry and use case and addresses unforeseen product misuse. <br>

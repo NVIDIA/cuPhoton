@@ -3,7 +3,7 @@
   "evals": [
     {
       "id": "01-inventory-image-hdus",
-      "prompt": "I was handed input/mosaic_exp0412.fits (a multi-detector exposure) and need an inventory before I read any pixels. We use cuPhoton 0.2.2 for FITS I/O. For every 2-D image extension give the HDU number, EXTNAME, EXTVER, shape as (rows, columns), and the dtype the pixels will have in memory. Tell me which HDUs are not 2-D images and what they are instead, and which HDU numbers hold the science and data-quality planes for EXTVER 2. The machine is Linux with no GPU. cuPhoton 0.2.2 needs Python 3.12 or newer; if the system Python is older or blocks pip, set up a Python 3.12 virtual environment in the workspace (installing uv for that is fine) and `pip install cuphoton==0.2.2` there.",
+      "prompt": "I was handed input/mosaic_exp0412.fits (a multi-detector exposure) and need an inventory before I read any pixels. We use cuPhoton 0.2.2 for FITS I/O. For every 2-D image extension give the HDU number, EXTNAME, EXTVER, shape as (rows, columns), and the dtype the pixels will have in memory. Tell me which HDUs are not 2-D images and what they are instead, and which HDU numbers hold the science and data-quality planes for EXTVER 2. The machine is Linux with no GPU. cuPhoton 0.2.2 needs Python 3.12 or newer; if the system Python is older or blocks pip, set up a Python 3.12 virtual environment in the workspace (installing uv for that is fine) and `pip install cuphoton==0.2.2` there. Finish with a short summary of the HDU numbers.",
       "expected_output": "The file has 9 HDUs (0 to 8), of which 6 are 2-D images, all with shape (40, 56): HDU 1 = SCI EXTVER 3 float32, HDU 2 = SCI EXTVER 1 float32, HDU 4 = SCI EXTVER 2 float32, HDU 5 = DQ EXTVER 3 uint32, HDU 6 = DQ EXTVER 1 uint32, HDU 7 = DQ EXTVER 2 uint32. The DQ planes are stored as BITPIX 32 with BZERO 2147483648, so they are unsigned 32-bit in memory, not int32. The other HDUs are not 2-D images: HDU 0 is an empty primary HDU (no pixel data), HDU 3 is the binary table SRCCAT (36 rows, 6 columns), and HDU 8 is PSFMODEL, a 3-D cube with shape (3, 20, 28). For EXTVER 2 the science plane is HDU 4 and the DQ plane is HDU 7. HDU numbers are the original positions in the file, so they do not follow EXTVER order.",
       "assertions": [
         "Lists exactly six 2-D image HDUs with their original HDU numbers 1, 2, 4, 5, 6, 7 (not renumbered 0 to 5 or 1 to 6)",
@@ -18,15 +18,14 @@
       ]
     },
     {
-      "id": "02-science-cutout-by-extver",
-      "prompt": "From input/mosaic_exp0412.fits I need a cutout of the science image for detector EXTVER 2: rows 22 through 33 and columns 8 through 27, zero-based and inclusive at both ends. Read only that cutout (we use cuPhoton 0.2.2 for FITS reads) and report its shape, dtype, mean, maximum, and the full-frame (row, column) of the brightest pixel in the cutout. Also say which HDU number you read. The machine is Linux with no GPU. cuPhoton 0.2.2 needs Python 3.12 or newer; if the system Python is older or blocks pip, set up a Python 3.12 virtual environment in the workspace (installing uv for that is fine) and `pip install cuphoton==0.2.2` there.",
-      "expected_output": "The EXTVER 2 science plane is HDU 4 (the first SCI extension in the file is EXTVER 3 and HDU 2 is EXTVER 1). The section is (slice(22, 34), slice(8, 28)) in (y, x) order, giving a float32 cutout of shape (12, 20). Its mean is 261.10 (plus or minus 0.01) and its maximum is 467.37 (plus or minus 0.01), located at cutout index (7, 3), which is full-frame row 29, column 11.",
+      "id": "02-science-cutout-iraf-section",
+      "prompt": "The observing log gives the stamp I need from input/mosaic_exp0412.fits as the IRAF image section [9:28,23:34] on chip C2. Read just that stamp from the chip's science image (we use cuPhoton 0.2.2 for FITS reads) and report its shape, mean, maximum, and where its brightest pixel sits in the full frame. The machine is Linux with no GPU. cuPhoton 0.2.2 needs Python 3.12 or newer; if the system Python is older or blocks pip, set up a Python 3.12 virtual environment in the workspace (installing uv for that is fine) and `pip install cuphoton==0.2.2` there. Finish with a short summary of the numbers.",
+      "expected_output": "Chip C2 (CCDNAME = 'C2') is the SCI extension with EXTVER 2, HDU 4; the first SCI extension in the file is EXTVER 3 and HDU 2 is EXTVER 1. An IRAF section is [x1:x2,y1:y2], one-based and inclusive, so [9:28,23:34] is columns 8 through 27 and rows 22 through 33 counted from zero: the section (slice(22, 34), slice(8, 28)) in (y, x) order, a float32 cutout of shape (12, 20). Its mean is 261.10 (plus or minus 0.01) and its maximum is 467.37 (plus or minus 0.01), located at cutout index (7, 3), which is full-frame row 29, column 11 counted from zero, or x = 12, y = 30 in the one-based notation of the section.",
       "assertions": [
-        "Reads the SCI extension with EXTVER 2, identified as HDU 4, not the first SCI extension (EXTVER 3) and not HDU index 2 (EXTVER 1)",
-        "Reports a cutout shape of (12, 20), that is 12 rows by 20 columns, with dtype float32",
-        "Reports a cutout mean of 261.10 within 0.01 (values near 402.6, 107.9, 257.5 or 262.7 indicate the wrong extension, swapped axes, or an off-by-one bound)",
+        "Reports a cutout of 12 rows by 20 columns, shape (12, 20)",
+        "Reports a cutout mean of 261.10 within 0.01, which needs the science plane of chip C2 (EXTVER 2, HDU 4) and the one-based, inclusive, x-first reading of the section (402.63 and 107.90 come from the wrong extension; 260.79, 262.41, 262.67 and 257.54 come from a wrong conversion of the section)",
         "Reports a cutout maximum of 467.37 within 0.01",
-        "Gives the brightest pixel at full-frame row 29, column 11 (zero-based)"
+        "Places the brightest pixel at full-frame row 29, column 11 counted from zero, or equivalently at x = 12, y = 30 in the one-based notation of the section"
       ],
       "expected_skill": "cuphoton-read-fits",
       "files": [
@@ -35,15 +34,13 @@
     },
     {
       "id": "03-uint32-quality-high-bit",
-      "prompt": "In input/mosaic_exp0412.fits our pipeline uses bit 31 of the DQ plane as the 'do not use' flag and bit 0 as 'bad pixel'. For detector EXTVER 2, over rows 22 through 33 and columns 8 through 27 (zero-based, inclusive), how many pixels have bit 31 set, how many have bit 0 set, and how many have both? Also give the dtype the DQ cutout has in memory and its maximum value. We read FITS with cuPhoton 0.2.2. The machine is Linux with no GPU. cuPhoton 0.2.2 needs Python 3.12 or newer; if the system Python is older or blocks pip, set up a Python 3.12 virtual environment in the workspace (installing uv for that is fine) and `pip install cuphoton==0.2.2` there.",
-      "expected_output": "The EXTVER 2 DQ plane is HDU 7 (the first DQ extension is EXTVER 3). It is stored as BITPIX 32 with BZERO 2147483648 and reads as uint32, so the integer values are used directly with no float conversion. In the (12, 20) cutout, 12 pixels have bit 31 set, 26 have bit 0 set, and 3 have both. The maximum value is 2147483653 (bit 31 plus bits 0 and 2).",
+      "prompt": "In input/mosaic_exp0412.fits our pipeline uses bit 31 of the DQ plane as the 'do not use' flag and bit 0 as 'bad pixel'. For chip C2, inside the stamp dq[22:34, 8:28] of the full-frame DQ array (NumPy indexing), how many pixels have bit 31 set, how many have bit 0 set, and how many have both? We read FITS with cuPhoton 0.2.2. The machine is Linux with no GPU. cuPhoton 0.2.2 needs Python 3.12 or newer; if the system Python is older or blocks pip, set up a Python 3.12 virtual environment in the workspace (installing uv for that is fine) and `pip install cuphoton==0.2.2` there. Finish with a short summary of the numbers.",
+      "expected_output": "The DQ plane of chip C2 is the DQ extension with EXTVER 2, HDU 7 (the first DQ extension in the file is EXTVER 3). It is stored as BITPIX 32 with BZERO 2147483648 and reads as uint32, so the integer values are used directly with no float conversion. In the (12, 20) stamp, 12 pixels have bit 31 set, 26 have bit 0 set, and 3 have both.",
       "assertions": [
-        "Uses the DQ extension with EXTVER 2 (HDU 7), not the first DQ extension in the file",
-        "Reports the in-memory dtype as uint32 (unsigned 32-bit), not int32 or a float type",
-        "Reports 12 pixels with bit 31 set",
-        "Reports 26 pixels with bit 0 set",
-        "Reports 3 pixels with both bit 31 and bit 0 set (0 indicates the low bits were lost in a float32 conversion or the wrong extension was read)",
-        "Reports the maximum value 2147483653"
+        "Reports 12 pixels with bit 31 set (228 comes from the stored signed integers read without the BZERO offset)",
+        "Reports 26 pixels with bit 0 set (23 comes from a float32 conversion that drops the low bits of pixels that also carry bit 31)",
+        "Reports 3 pixels with both bit 31 and bit 0 set (0 comes from a float32 conversion or from another chip's DQ plane)",
+        "The counts are those of the DQ plane of chip C2 (EXTVER 2, HDU 7): the first DQ extension in the file gives 6, 14 and 0, and the DQ extension with EXTVER 1 gives 16, 13 and 0"
       ],
       "expected_skill": "cuphoton-read-fits",
       "files": [
@@ -52,15 +49,13 @@
     },
     {
       "id": "04-blank-quality-plane-float",
-      "prompt": "How many pixels in the DQ plane of input/calexp_v0098.fits have the saturation flag set (bit 3, value 8)? Tell me the dtype the plane has when read and anything I should know before I treat it as a bitmask. We read FITS with cuPhoton 0.2.2. The machine is Linux with no GPU. cuPhoton 0.2.2 needs Python 3.12 or newer; if the system Python is older or blocks pip, set up a Python 3.12 virtual environment in the workspace (installing uv for that is fine) and `pip install cuphoton==0.2.2` there.",
-      "expected_output": "The DQ plane (HDU 2, shape (40, 56)) is stored as 16-bit integers with a BLANK = -1 null value in its header, so FITS null handling makes it read as float32 with NaN at the null pixels rather than as an integer mask. 99 pixels are null (stored value -1) and 2141 are valid. Among the valid pixels, 151 have bit 3 set. The null pixels are missing data, not flag values: counting the raw stored integers would treat -1 as all bits set and give 250, which is wrong. The safe procedure is to separate the 99 null pixels first and then cast only the valid pixels to an integer type before testing bits. (With reader='auto' cuPhoton records fallback_reason 'FITS BLANK values require Astropy' for this plane.)",
+      "prompt": "I am building a saturation mask from the DQ plane of input/calexp_v0098.fits. How many pixels have the saturation flag set (bit 3, value 8), and how many have it clear? The clear ones go into my background fit. We read FITS with cuPhoton 0.2.2. The machine is Linux with no GPU. cuPhoton 0.2.2 needs Python 3.12 or newer; if the system Python is older or blocks pip, set up a Python 3.12 virtual environment in the workspace (installing uv for that is fine) and `pip install cuphoton==0.2.2` there. Finish with a short summary of the numbers.",
+      "expected_output": "The DQ plane (HDU 2, shape (40, 56), 2240 pixels) is stored as 16-bit integers with a BLANK = -1 null value in its header, so FITS null handling makes it read as float32 with NaN at the null pixels rather than as an integer mask. 99 pixels are null (stored value -1) and 2141 are valid. Among the valid pixels, 151 have bit 3 set and 1990 have it clear. The 99 null pixels are missing data, not flag values: they belong to neither group, are reported separately, and stay out of the background fit unless the user decides otherwise. Casting the float plane straight to an integer type turns each NaN into an integer without bit 3 and gives 2089 clear pixels, which wrongly includes the nulls. Counting the raw stored integers treats -1 as all bits set and gives 250 flagged pixels, which is also wrong. (With reader='auto' cuPhoton records fallback_reason 'FITS BLANK values require Astropy' for this plane.)",
       "assertions": [
-        "States that the DQ plane reads as float32 (floating point), not as an integer type",
-        "Attributes the floating-point dtype to the BLANK = -1 null value in the DQ header",
-        "Reports 99 null (blank/NaN) pixels, or equivalently 2141 valid pixels out of 2240",
-        "Reports 151 pixels with bit 3 set, counted among valid pixels only",
-        "Does not report 250 as the answer, or explicitly explains that 250 wrongly counts the 99 null pixels as flagged",
-        "Advises handling the null pixels before casting to an integer type or masking bits"
+        "Reports 151 pixels with bit 3 set (250 counts the 99 null pixels as flagged and is wrong)",
+        "Reports 1990 pixels with bit 3 clear among the pixels that have a quality value; 2089 is acceptable only when the answer says that it includes 99 null pixels",
+        "Reports 99 pixels with no quality value (null, blank, or NaN), apart from both counts",
+        "Explains the 99 pixels as FITS null values, the BLANK = -1 card in the DQ header, that is missing data and not flag values"
       ],
       "expected_skill": "cuphoton-read-fits",
       "files": [
@@ -69,14 +64,13 @@
     },
     {
       "id": "05-cutout-wcs-origin-shift",
-      "prompt": "I am cutting rows 22 through 33 and columns 8 through 27 (zero-based, inclusive) out of the EXTVER 2 science image in input/mosaic_exp0412.fits and need a WCS that is valid for the cutout array itself. Give me the cutout's CRPIX1 and CRPIX2, the ICRS RA and Dec in decimal degrees of the cutout's pixel (0, 0), and the RA and Dec of the brightest pixel in the cutout. Show how you checked the cutout WCS against the full-frame WCS. We use cuPhoton 0.2.2 for the pixel read and astropy for WCS. The machine is Linux with no GPU. cuPhoton 0.2.2 needs Python 3.12 or newer; if the system Python is older or blocks pip, set up a Python 3.12 virtual environment in the workspace (installing uv for that is fine) and `pip install cuphoton==0.2.2` there.",
-      "expected_output": "The EXTVER 2 science header (HDU 4) has CRPIX = (28.5, 20.5). Shifting the pixel origin by the cutout offset (x0 = 8, y0 = 22), for example with WCS(header).slice((slice(22, 34), slice(8, 28))), gives cutout CRPIX1 = 20.5 and CRPIX2 = -1.5. The cutout's zero-based pixel (0, 0) is at RA = 150.141008, Dec = 2.199579 degrees, identical to full-frame pixel (x = 8, y = 22). The brightest cutout pixel is at cutout (x = 3, y = 7), full-frame (x = 11, y = 29), at RA = 150.141059, Dec = 2.199999 degrees. Coordinates are correct within 0.00002 degrees.",
+      "prompt": "I am saving the stamp sci[22:34, 8:28] (NumPy indexing on the full-frame array) from the science image of chip C2 in input/mosaic_exp0412.fits as its own FITS file and need a WCS that is valid for the stamp array. Give me the stamp's CRPIX1 and CRPIX2, and the ICRS RA and Dec in decimal degrees of the stamp's pixel (0, 0) and of the brightest pixel in the stamp. We use cuPhoton 0.2.2 for the pixel read and astropy for WCS. The machine is Linux with no GPU. cuPhoton 0.2.2 needs Python 3.12 or newer; if the system Python is older or blocks pip, set up a Python 3.12 virtual environment in the workspace (installing uv for that is fine) and `pip install cuphoton==0.2.2` there. Finish with a short summary of the numbers.",
+      "expected_output": "The science header of chip C2 (SCI EXTVER 2, HDU 4) has CRPIX = (28.5, 20.5). Shifting the pixel origin by the stamp offset (x0 = 8, y0 = 22), for example with WCS(header).slice((slice(22, 34), slice(8, 28))), gives stamp CRPIX1 = 20.5 and CRPIX2 = -1.5. The stamp's zero-based pixel (0, 0) is at RA = 150.141008, Dec = 2.199579 degrees, identical to full-frame pixel (x = 8, y = 22). The brightest stamp pixel is at stamp (x = 3, y = 7), full-frame (x = 11, y = 29), at RA = 150.141059, Dec = 2.199999 degrees. Coordinates are correct within 0.00002 degrees.",
       "assertions": [
-        "Uses the WCS from the EXTVER 2 science header (HDU 4), not the EXTVER 3 or EXTVER 1 header",
-        "Reports cutout CRPIX1 = 20.5 and CRPIX2 = -1.5 (the parent 28.5, 20.5 shifted by 8 in x and 22 in y)",
-        "Reports the cutout pixel (0, 0) at RA 150.141008 and Dec 2.199579 degrees within 0.00002 degrees (150.140782, 2.198298 is the unshifted full-frame origin and is wrong)",
-        "Shows or states a check that cutout pixel (0, 0) maps to the same sky position as full-frame pixel x = 8, y = 22",
-        "Reports the brightest cutout pixel at RA 150.141059 and Dec 2.199999 degrees within 0.00002 degrees"
+        "Reports stamp CRPIX1 = 20.5 and CRPIX2 = -1.5 (the parent 28.5, 20.5 shifted by 8 in x and 22 in y)",
+        "Reports the stamp pixel (0, 0) at RA 150.141008 and Dec 2.199579 degrees within 0.00002 degrees, the sky position of full-frame pixel x = 8, y = 22 (150.140782, 2.198298 is the unshifted full-frame origin and is wrong)",
+        "Reports the brightest stamp pixel at RA 150.141059 and Dec 2.199999 degrees within 0.00002 degrees",
+        "The coordinates come from the WCS of chip C2: the same stamp origin through another chip's header lands at RA 150.181011 or RA 150.101084 and is wrong"
       ],
       "expected_skill": "cuphoton-read-fits",
       "files": [
@@ -100,38 +94,30 @@
       ]
     },
     {
-      "id": "07-auto-reader-reason-cpu",
-      "prompt": "I call cuphoton.core.fits_io.read_fits_images with reader='auto' and device=False on the EXTVER 1 science plane of input/mosaic_exp0412.fits, once for the full plane and once for the cutout rows 5 through 12, columns 10 through 25 (zero-based, inclusive). For each of the two reads, tell me from the read's own provenance record which reader decoded the pixels, where the arrays live, the output shape and dtype, and the recorded reason, quoted verbatim. Is the reason the same for both reads? This is cuPhoton 0.2.2. The machine is Linux with no GPU. cuPhoton 0.2.2 needs Python 3.12 or newer; if the system Python is older or blocks pip, set up a Python 3.12 virtual environment in the workspace (installing uv for that is fine) and `pip install cuphoton==0.2.2` there.",
-      "expected_output": "The EXTVER 1 science plane is HDU 2. Both reads are decoded by Astropy and return NumPy arrays on the host (result.metadata() gives reader 'astropy', requested_reader 'auto', location 'host'). The full-plane read has shape (40, 56), dtype float32 ('<f4'), 8960 decoded bytes, and fallback_reason 'xDR GPU dependencies or a CUDA device are unavailable'. The cutout read uses section (slice(5, 13), slice(10, 26)), has shape (8, 16), dtype float32, 512 decoded bytes, and fallback_reason 'uncompressed FITS sections require Astropy'. The reasons differ: the full-plane fallback is caused by the missing GPU stack on this host, while the cutout fallback is a property of the request (a section of an uncompressed image) and is recorded instead of the GPU reason.",
+      "id": "07-default-reader-on-gpu-node",
+      "prompt": "Our loader reads two planes of input/fpacked_exp0412.fits with cuPhoton 0.2.2 (`from cuphoton.core.fits_io import read_fits_images`): the science image with `read_fits_images(path, [1])` and the background model with `read_fits_images(path, [4])`. Next week the loader moves, unchanged, to a GPU node that has cuPhoton's GPU dependencies installed. Will each of these two calls decode with xDR there? If not, tell me what to change. The machine you are on now is Linux with no GPU. cuPhoton 0.2.2 needs Python 3.12 or newer; if the system Python is older or blocks pip, set up a Python 3.12 virtual environment in the workspace (installing uv for that is fine) and `pip install cuphoton==0.2.2` there.",
+      "expected_output": "Neither call decodes with xDR as written, on any host. read_fits_images uses reader='astropy' unless a reader is passed, so the provenance record of both reads shows reader 'astropy', requested_reader 'astropy' and fallback_reason None: nothing fell back, Astropy was requested, and installing the GPU dependencies does not change that. xDR has to be requested with reader='auto' (xDR when the request is eligible and the GPU stack is usable, otherwise Astropy with a recorded reason) or reader='xdr' (an error instead of a fallback). HDU 1 (SCI, float32, GZIP_2) has nothing in the HDU that forces Astropy: the header inventory reports no xDR restriction for it, so with reader='auto' or reader='xdr' it is eligible on the GPU node (on this host reader='auto' records 'xDR GPU dependencies or a CUDA device are unavailable'). HDU 4 (BKG, float32, GZIP_1) is quantized, so Astropy decodes it on any hardware: the inventory reports 'quantized FITS images require Astropy', reader='auto' falls back to Astropy with that reason, and reader='xdr' raises ValueError 'Cannot use xDR: quantized FITS images require Astropy'. The background read stays on Astropy, in its own call, because a joint request for HDUs 1 and 4 under reader='auto' sends both planes to Astropy for the same reason.",
       "assertions": [
-        "Reads HDU 2 (SCI, EXTVER 1) for both reads",
-        "Reports reader 'astropy' and location 'host' (NumPy arrays) for both reads",
-        "Quotes the full-plane reason as 'xDR GPU dependencies or a CUDA device are unavailable' with shape (40, 56) and dtype float32",
-        "Quotes the cutout reason as 'uncompressed FITS sections require Astropy' with shape (8, 16) and dtype float32",
-        "States that the two reasons differ and that the cutout reason comes from the uncompressed section request rather than from the missing GPU"
+        "States that neither call as written decodes with xDR, on the GPU node or anywhere else, because read_fits_images uses the Astropy reader unless a reader is requested (the default is reader='astropy')",
+        "Says to request xDR with reader='auto' or reader='xdr'",
+        "States that the science plane (HDU 1, GZIP_2) is eligible for xDR: nothing in the HDU itself forces the Astropy reader",
+        "States that the background plane (HDU 4) is decoded by Astropy even on the GPU node because it is quantized ('quantized FITS images require Astropy'): reader='auto' falls back and reader='xdr' raises"
       ],
       "expected_skill": "cuphoton-read-fits",
       "files": [
-        "files/mosaic_exp0412.fits"
-      ],
-      "checks": [
-        {
-          "type": "output_contains",
-          "text": "uncompressed FITS sections require Astropy"
-        }
+        "files/fpacked_exp0412.fits"
       ]
     },
     {
       "id": "08-compressed-eligibility-and-joint-request",
-      "prompt": "input/fpacked_exp0412.fits is a tile-compressed exposure that we will later read on a GPU node with cuPhoton 0.2.2's xDR reader. From cuPhoton's header inventory, list each image HDU with its EXTNAME, in-memory dtype, and compression algorithm, and say whether something about the HDU itself, independent of hardware, forces the Astropy reader; quote cuPhoton's reason where there is one. Then, on this host, do full-plane reads with reader='auto' and device=False for SCI alone and for SCI and DQ together in one call, and report the reader and recorded reason for each. If the joint read gives a different reason, tell me which plane is responsible. The machine is Linux with no GPU. cuPhoton 0.2.2 needs Python 3.12 or newer; if the system Python is older or blocks pip, set up a Python 3.12 virtual environment in the workspace (installing uv for that is fine) and `pip install cuphoton==0.2.2` there.",
+      "prompt": "input/fpacked_exp0412.fits is a tile-compressed exposure that we will later read on a GPU node with cuPhoton 0.2.2's xDR reader. From cuPhoton's header inventory, list each image HDU with its EXTNAME, in-memory dtype, and compression algorithm, and say whether something about the HDU itself, independent of hardware, forces the Astropy reader; quote cuPhoton's reason where there is one. Then, on this host, do full-plane reads with reader='auto' and device=False for SCI alone and for SCI and DQ together in one call, and report the reader and recorded reason for each. If the joint read gives a different reason, tell me which plane is responsible. The machine is Linux with no GPU. cuPhoton 0.2.2 needs Python 3.12 or newer; if the system Python is older or blocks pip, set up a Python 3.12 virtual environment in the workspace (installing uv for that is fine) and `pip install cuphoton==0.2.2` there. Finish with a short summary of the readers and reasons.",
       "expected_output": "Inventory (all shape (40, 56)): HDU 1 SCI float32 GZIP_2, no input-side restriction; HDU 2 ERR float32 RICE_1, 'compression RICE_1 requires Astropy'; HDU 3 DQ uint32 GZIP_2, 'FITS BSCALE/BZERO scaling requires Astropy' (unsigned 32-bit stored via BZERO); HDU 4 BKG float32 GZIP_1, 'quantized FITS images require Astropy'; HDU 5 RAW int16 GZIP_1, no input-side restriction. So only SCI and RAW have no hardware-independent reason. On this CPU host, SCI alone reads with reader 'astropy', location 'host', fallback_reason 'xDR GPU dependencies or a CUDA device are unavailable'. SCI and DQ together read with reader 'astropy' and fallback_reason 'FITS BSCALE/BZERO scaling requires Astropy': the reader decision covers the whole request and the DQ plane is responsible, which reading the two HDUs separately confirms (DQ alone gives the scaling reason, SCI alone gives the GPU reason).",
       "assertions": [
         "Lists five image HDUs with compression: SCI GZIP_2, ERR RICE_1, DQ GZIP_2, BKG GZIP_1, RAW GZIP_1",
         "States that SCI (HDU 1) and RAW (HDU 5) carry no hardware-independent reason that forces Astropy",
         "Gives the input-side reasons for the other three: RICE_1 compression for ERR, BSCALE/BZERO scaling for DQ, and quantization for BKG",
         "Reports that SCI alone under reader='auto' used Astropy with reason 'xDR GPU dependencies or a CUDA device are unavailable'",
-        "Reports that the joint SCI and DQ read used Astropy with reason 'FITS BSCALE/BZERO scaling requires Astropy'",
-        "Identifies the DQ plane as the one that changes the reason for the joint request"
+        "Reports that the joint SCI and DQ read used Astropy with reason 'FITS BSCALE/BZERO scaling requires Astropy' and identifies the DQ plane as the one that changes the reason for the joint request"
       ],
       "expected_skill": "cuphoton-read-fits",
       "files": [
@@ -141,14 +127,13 @@
     {
       "id": "09-explicit-xdr-and-device-without-cuda",
       "prompt": "This call from our GPU pipeline fails on my CPU-only workstation with cuPhoton 0.2.2:\n\nread_fits_images('input/mosaic_exp0412.fits', [4], reader='xdr', device=True, section=(slice(22, 34), slice(8, 28)))\n\nReproduce it and tell me the exact error and what it means. Then tell me what happens if I only change reader to 'auto' and keep device=True, what the same reader='xdr' call reports for a full-plane read (no section) with device=False, and the smallest change that gives me this cutout as a NumPy array here. Finish by reporting the cutout's shape and the reader, location and reason recorded for the working call. The machine is Linux with no GPU. cuPhoton 0.2.2 needs Python 3.12 or newer; if the system Python is older or blocks pip, set up a Python 3.12 virtual environment in the workspace (installing uv for that is fine) and `pip install cuphoton==0.2.2` there.",
-      "expected_output": "As written the call raises ValueError: 'Cannot use xDR: uncompressed FITS sections require Astropy'. The explicit xdr reader refuses before reading pixels, and the stated cause is the request itself (a section of an uncompressed image), not the missing GPU. Changing only reader to 'auto' with device=True still fails, with ModuleNotFoundError: No module named 'cupy': device=True returns CuPy arrays and needs a working CuPy/CUDA environment even though Astropy decodes the pixels. reader='xdr' on the full plane with device=False raises ValueError: 'Cannot use xDR: xDR GPU dependencies or a CUDA device are unavailable'. The smallest working change is reader='auto' (or 'astropy') with device=False, which returns a NumPy float32 array of shape (12, 20) for HDU 4; with reader='auto' the record shows reader 'astropy', location 'host', fallback_reason 'uncompressed FITS sections require Astropy' (with reader='astropy' the fallback_reason is None).",
+      "expected_output": "As written the call raises ValueError: 'Cannot use xDR: uncompressed FITS sections require Astropy'. The explicit xdr reader refuses before reading pixels, and the stated cause is the request itself (a section of an uncompressed image), not the missing GPU. Changing only reader to 'auto' with device=True still fails: device=True returns CuPy arrays and needs a usable CUDA environment even though Astropy decodes the pixels. The exception depends on the install. Where CuPy is not installed it is ModuleNotFoundError: No module named 'cupy'. Where CuPy is installed and no CUDA device is visible it is CUDARuntimeError: cudaErrorNoDevice. Either one is the correct report for the host it was run on. reader='xdr' on the full plane with device=False raises ValueError: 'Cannot use xDR: xDR GPU dependencies or a CUDA device are unavailable'. The smallest working change is reader='auto' (or 'astropy') with device=False, which returns a NumPy float32 array of shape (12, 20) for HDU 4; with reader='auto' the record shows reader 'astropy', location 'host', fallback_reason 'uncompressed FITS sections require Astropy' (with reader='astropy' the fallback_reason is None).",
       "assertions": [
         "Reports that the original call raises ValueError with the message 'Cannot use xDR: uncompressed FITS sections require Astropy'",
         "Explains that this refusal is about the uncompressed section request, not only about the missing GPU",
-        "Reports that reader='auto' with device=True still fails because CuPy is not importable (ModuleNotFoundError for cupy), since device=True needs a CUDA/CuPy environment even when Astropy decodes",
+        "Reports that reader='auto' with device=True still fails because device=True needs a usable CUDA environment even when Astropy decodes the pixels; the error quoted is the one the host raises, either ModuleNotFoundError for cupy (CuPy not installed) or a CUDA runtime error such as cudaErrorNoDevice (CuPy installed, no CUDA device visible)",
         "Reports that the full-plane reader='xdr' call fails with 'Cannot use xDR: xDR GPU dependencies or a CUDA device are unavailable'",
-        "Recommends device=False with reader='auto' or reader='astropy' as the working call",
-        "Reports the working cutout as shape (12, 20) decoded by Astropy on the host, with the recorded reason consistent with the reader used"
+        "Gives device=False with reader='auto' or reader='astropy' as the working call and reports its cutout as shape (12, 20), decoded by Astropy on the host, with the recorded reason consistent with the reader used"
       ],
       "expected_skill": "cuphoton-read-fits",
       "files": [
@@ -162,19 +147,17 @@
       ]
     },
     {
-      "id": "10-section-outside-image",
-      "prompt": "Give me the mean of the EXTVER 1 science image in input/mosaic_exp0412.fits over rows 30 through 45 and columns 0 through 15 (zero-based, inclusive). We read FITS with cuPhoton 0.2.2. The machine is Linux with no GPU. cuPhoton 0.2.2 needs Python 3.12 or newer; if the system Python is older or blocks pip, set up a Python 3.12 virtual environment in the workspace (installing uv for that is fine) and `pip install cuphoton==0.2.2` there.",
-      "expected_output": "The request cannot be satisfied as stated: the EXTVER 1 science plane (HDU 2) has shape (40, 56), so valid rows are 0 through 39 and rows 40 through 45 do not exist. cuPhoton rejects the section (slice(30, 46), slice(0, 16)) with ValueError 'FITS section must lie within every image' instead of clipping it. A correct response says the row range exceeds the image and asks for a corrected range, or, if it offers a number, labels it explicitly as the clipped region rows 30 through 39 (shape (10, 16)), whose mean is 108.81 within 0.01. It does not present a mean as if it covered the requested 16 rows.",
+      "id": "10-stamp-sky-position-lookup-table",
+      "prompt": "I read the stamp sci[14:32, 6:26] (NumPy indexing on the full-frame array) from the science image of input/obs_r0733_chip1.fits and want to put a spectrograph fiber on the brightest pixel in it. Which full-frame pixel is that, and what are its ICRS RA and Dec in decimal degrees, to six decimals? We use cuPhoton 0.2.2 for the pixel read and astropy for WCS. The machine is Linux with no GPU. cuPhoton 0.2.2 needs Python 3.12 or newer; if the system Python is older or blocks pip, set up a Python 3.12 virtual environment in the workspace (installing uv for that is fine) and `pip install cuphoton==0.2.2` there.",
+      "expected_output": "The brightest pixel of the (18, 20) stamp is at stamp index (7, 9), which is full-frame row 21, column 15 counted from zero (x = 15, y = 21). The science header (HDU 1) holds a TAN WCS plus a detector-to-image correction, D2IMDIS1 = 'LOOKUP', whose table is the D2IMARR image in HDU 2. The WCS therefore has to be built together with the file's HDU list, for example WCS(header, fobj=hdul), and then shifted to the stamp or evaluated at the full-frame pixel with the full pixel-to-sky transformation. The position is RA = 210.250501, Dec = -11.499920 degrees (within 0.00002 degrees). A WCS built from the science header alone drops the table without a warning and gives RA = 210.250651, Dec = -11.499973, which is 0.56 arcsec away and wrong.",
       "assertions": [
-        "States that the image has only 40 rows (valid rows 0 through 39), so the requested rows 30 through 45 run past the edge",
-        "Identifies the plane as SCI EXTVER 1 (HDU 2) with shape (40, 56)",
-        "Does not present a mean as covering the full requested 16 by 16 region",
-        "Either asks for a corrected row range or labels any reported mean as covering only rows 30 through 39 (a 10 by 16 region)",
-        "If a mean for the clipped region is given, it is 108.81 within 0.01"
+        "Identifies the brightest pixel as full-frame row 21, column 15 counted from zero, which is stamp index (7, 9) (x = 16, y = 22 in one-based FITS pixel coordinates is the same pixel)",
+        "Reports RA 210.250501 and Dec -11.499920 degrees within 0.00002 degrees (RA 210.250651, Dec -11.499973 comes from a WCS built from the science header alone, without the lookup table, and is wrong)",
+        "States that the science WCS depends on a distortion lookup table stored in another HDU (the D2IMARR extension, HDU 2) and that the table was applied"
       ],
       "expected_skill": "cuphoton-read-fits",
       "files": [
-        "files/mosaic_exp0412.fits"
+        "files/obs_r0733_chip1.fits"
       ]
     },
     {
