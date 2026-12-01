@@ -355,7 +355,7 @@ Check these configuration keys for new data.
 | `align.star_finder` | `gpu` | `daofind` finds stars with Photutils on host copies |
 | `xfit.psf_sigma_px` | null | PSF width in pixels. Null measures it from the stars that the align step matched |
 | `stamps.stamp_size` | `51` in both files | odd cutout size, equal to the checkpoint's `image_size`. Candidates closer than half of it to the image edge are dropped |
-| `align.xcorr_window_px` | `512` | side of the central window of the alignment check. It must fit inside the target; a larger value stops the item with an error |
+| `align.xcorr_window_px` | `512` | side of the central window of the alignment check, from 16 pixels through the shorter side of the target. Each target dimension must be at least 16 pixels |
 | `align.star_fwhm_px`, `align.star_threshold_sigma`, `align.match_radius_px` | `4.0`, `20.0`, `8.0` | star finding and matching for the alignment refinement and the PSF measurement. Set them for your seeing, depth and astrometric accuracy |
 | `subtract.basis_sigmas` | `[1.5, 3.0, 6.0]` | the kernel's Gaussian widths in pixels. @sec-subtract shows how to pick them from the two PSF widths |
 | `subtract.template_bad_dilation_px` | `0` | grows the reference's bad-pixel mask by this many pixels. The README's "Known issues" says when to set it |
@@ -371,7 +371,8 @@ Check these configuration keys for new data.
 | `selection 0 lacks keys [...]` | The entry misses a key that the adapter needs. The message lists every key the adapter needs |
 | `--only [...] matched nothing` | A token is `CCD` or `CCD/EXPOSURE`, such as `S1` or `S1/1` |
 | `checkpoint image_size ... != stamps.stamp_size ...` | Set `stamps.stamp_size` to the checkpoint's image size |
-| `align.xcorr_window_px 512 does not fit inside the 256 x 256 target image` | The alignment check's window is larger than the target. Set `align.xcorr_window_px` to at most the shorter side that the message gives |
+| `align.xcorr_window_px 512 does not fit inside the 256 x 256 target image` | The alignment check's window is larger than the target. Set `align.xcorr_window_px` between 16 and the shorter side shown in the message |
+| `target image is too small for alignment` | The target has fewer than 16 pixels on one side. Select an image with at least 16 pixels on both sides |
 
 With `io.reader: xdr`, a RICE-compressed, scaled or quantized image fails before any pixel is read. Use `auto`.
 
