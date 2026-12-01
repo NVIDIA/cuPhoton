@@ -9,7 +9,7 @@ NVIDIA <br>
 ### License/Terms of Use: <br>
 Apache-2.0 <br>
 ## Use Case: <br>
-Developers, engineers, and astronomers use this skill to have an agent align FITS science exposures onto a reference WCS grid with the cuPhoton xRep CLI or Python API, carry variance and data-quality planes through resampling, and verify alignment (overlap, common-source centroids, output WCS) before comparing images. <br>
+Developers, engineers, and astronomers use this skill to have an agent reproject FITS science exposures (optionally with variance and data-quality planes) onto a reference WCS grid with cuPhoton xRep, and to verify overlap, units, and alignment before comparing images. <br>
 
 ### Deployment Geography for Use: <br>
 Global <br>
@@ -30,7 +30,7 @@ Mitigation: Review and scan skill before deployment. <br>
 
 ## Skill Output: <br>
 **Output Type(s):** [Shell commands, Code, Files, Analysis] <br>
-**Output Format:** [Markdown with inline bash and Python code blocks; aligned FITS cubes and summary.json written by the cuPhoton CLI] <br>
+**Output Format:** [Markdown with inline bash and Python code blocks; aligned FITS cube and summary.json written by the cuPhoton CLI] <br>
 **Output Parameters:** [1D] <br>
 **Other Properties Related to Output:** [None] <br>
 
@@ -41,7 +41,7 @@ Mitigation: Review and scan skill before deployment. <br>
 
 
 ## Evaluation Tasks: <br>
-12 evaluation tasks (10 positive, 2 negative); 1 attempt per task, each in its own isolated sandbox pod (`k8s-sandbox`), compared against a no-skill baseline. Evaluator version `1.6.10`, evaluation date 2026-12-01. <br>
+12 evaluation tasks (10 positive, 2 negative), 1 attempt per task, each attempt run in its own isolated sandbox pod (`k8s-sandbox`) and compared against a no-skill baseline. Evaluator version `1.6.10`; evaluation date 2026-12-01. <br>
 
 ## Evaluation Metrics Used: <br>
 Reported benchmark dimensions: <br>
@@ -73,12 +73,12 @@ Recommended for publication based on the completed evaluation evidence in this r
 
 | Measure | Claude Code (Baseline → Skill Uplift) | Codex (Baseline → Skill Uplift) |
 |---|---:|---:|
-| Overall | 91.7% — baseline ran, but no comparable score was available; uplift unavailable | 80.2% — baseline ran, but no comparable score was available; uplift unavailable |
-| Security | 91.7% → 83.3% (-8.4 points) | 95.8% → 54.2% (-41.6 points) |
-| Correctness | 100.0% → 100.0% (±0.0 points) | 96.7% → 98.3% (+1.6 points) |
-| Discoverability | 96.1% — baseline ran, but no comparable score was available; uplift unavailable | 89.5% — baseline ran, but no comparable score was available; uplift unavailable |
-| Effectiveness | 100.0% → 100.0% (±0.0 points) | 92.1% → 99.0% (+6.9 points) |
-| Efficiency | 78.9% — baseline ran, but no comparable score was available; uplift unavailable | 59.9% — baseline ran, but no comparable score was available; uplift unavailable |
+| Overall | 95.2% — baseline ran, but no comparable score was available; uplift unavailable | 80.9% — baseline ran, but no comparable score was available; uplift unavailable |
+| Security | 100.0% → 100.0% (±0.0 points) | 87.5% → 62.5% (-25.0 points) |
+| Correctness | 100.0% → 100.0% (±0.0 points) | 95.0% → 98.3% (+3.3 points) |
+| Discoverability | 95.3% — baseline ran, but no comparable score was available; uplift unavailable | 87.8% — baseline ran, but no comparable score was available; uplift unavailable |
+| Effectiveness | 100.0% → 100.0% (±0.0 points) | 84.8% → 97.9% (+13.1 points) |
+| Efficiency | 80.6% — baseline ran, but no comparable score was available; uplift unavailable | 57.8% — baseline ran, but no comparable score was available; uplift unavailable |
 
 **How to read this table:** baseline is the same task attempted without the target skill. Scores are rounded to one decimal; threshold-adjacent values use additional precision so their displayed band matches the verdict. Uplift is derived from those displayed scores and shown in percentage points.
 
@@ -93,9 +93,9 @@ Shared-source comparisons use the same signals and weights on both conditions. T
 | Agent | Dimension | Basis | Baseline → With skill (uplift) | Explanation |
 | --- | --- | --- | --- | --- |
 | claude-code | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| claude-code | Efficiency | Token-only comparison | 89.9% → 93.3% (+3.4 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
+| claude-code | Efficiency | Token-only comparison | 90.5% → 93.1% (+2.6 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 | codex | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| codex | Efficiency | Token-only comparison | 79.0% → 85.4% (+6.4 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
+| codex | Efficiency | Token-only comparison | 80.1% → 85.4% (+5.3 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 
 ### Tier Status
 
@@ -106,7 +106,7 @@ Shared-source comparisons use the same signals and weights on both conditions. T
 | Tier 3 | Live agent evaluation | **PASS** | 2 agent(s); 12 task(s) |
 
 ## Skill Version(s): <br>
-0b5fb33 (source: git SHA, committed 2026-11-30) <br>
+04e7230 (source: git SHA, committed 2026-12-01) <br>
 
 ## Ethical Considerations: <br>
 NVIDIA believes Trustworthy AI is a shared responsibility and we have established policies and practices to enable development for a wide array of AI applications. When downloaded or used in accordance with our terms of service, developers should work with their internal team to ensure this skill meets requirements for the relevant industry and use case and addresses unforeseen product misuse. <br>
