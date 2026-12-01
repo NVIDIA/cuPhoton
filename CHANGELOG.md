@@ -11,6 +11,12 @@
 - Measure circular aperture fluxes and errors for batches of NumPy or
   CuPy stamps at multiple radii with `xfit.forced_circular_aperture_photometry`.
 
+### Transient chain example
+
+- Stop an item with an error when `align.xcorr_window_px` is larger than the
+  target image. The alignment check previously ran on an off-center strip
+  and reported its offset as if it came from the central window.
+
 ### xLens
 
 - Add NOOA as an opt-in `xlens-nooa` extra for iterative evidence queries

@@ -87,6 +87,21 @@ def xcorr_offset(a, b) -> tuple[float, float]:
     return float(ix - cx + dx), float(iy - cy + dy)
 
 
+def central_window(shape: tuple[int, int], size: int) -> tuple[slice, slice]:
+    """Slices of the centered ``size`` by ``size`` window of an image of
+    ``shape`` (rows, columns). Raises ``ValueError`` when the window does not
+    fit, because a negative start would wrap to an off-center strip.
+    """
+    ny, nx = shape
+    if size > min(ny, nx):
+        raise ValueError(
+            f"align.xcorr_window_px {size} does not fit inside the "
+            f"{ny} x {nx} target image; set it to at most {min(ny, nx)}"
+        )
+    y0, x0 = ny // 2 - size // 2, nx // 2 - size // 2
+    return slice(y0, y0 + size), slice(x0, x0 + size)
+
+
 @dataclass(frozen=True)
 class SmoothedImage:
     """One image prepared for the star finder, arrays of the image's array
