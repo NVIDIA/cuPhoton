@@ -89,7 +89,7 @@ cat evals/files/*.fits | wc -c
 Cases 01, 02, 05, 06, 07, 08 and 10, starting from the CLI example in
 `SKILL.md`. Each star is a sky-subtracted centroid in an 11 x 11 window, and
 `WCS difference` compares the cube WCS with the destination at the center
-and two opposite corners. `02-chip` uses HDU 1 of the template, which is what
+and the four corners. `02-chip` uses HDU 1 of the template, which is what
 the CLI takes when `--target-hdu` is left out. `10-step100` uses the default
 mapping grid step. The last command is the failing run of case 08:
 
@@ -126,7 +126,8 @@ for run in "01 02 02-chip 05-night1 05-night2 06 07 10 10-step100".split():
     dest = fits.open(s["target_wcs"]["path"])[s["target_wcs"]["hdu"]]
     with fits.open(f"{sys.argv[1]}/{run}/{s['saved']['stack_fits']}") as h:
         cube, hdr = h[0].data, h[0].header
-    pts = [[(cube.shape[2] - 1) / 2, (cube.shape[1] - 1) / 2], [0, 0], [cube.shape[2] - 1, cube.shape[1] - 1]]
+    nx, ny = cube.shape[2], cube.shape[1]
+    pts = [[(nx - 1) / 2, (ny - 1) / 2], [0, 0], [nx - 1, 0], [0, ny - 1], [nx - 1, ny - 1]]
     sky = WCS(hdr, naxis=2).all_pix2world(pts, 0) - WCS(dest.header).all_pix2world(pts, 0)
     print(f"{run}: shape {cube.shape}, destination HDU {s['target_wcs']['hdu']} ({dest.name}), "
           f"BUNIT card {'BUNIT' in hdr}, WCS difference {abs(sky).max() * 3600:.1g} arcsec")

@@ -19,8 +19,8 @@ Recommended for publication based on the completed evaluation evidence in this r
 - Environment: `k8s-sandbox`
 - Tier 2 evidence: required for publication
 - Tier 3 evidence: required for publication
-- Tier 3 run ID: `20261201_203656_263_05a736d2a35d`
-- Source digest: `sha256:f37b1a7a5a73e45d9a554c43f89f438ef1d5f96418380c8e6765188dacd0b20b` (skill-evaluator-source-tree/2)
+- Tier 3 run ID: `20261201_215846_252_31bded9d44dd`
+- Source digest: `sha256:19667c0d69bc40825c7c14f9104cb785ddd82262c4c7af1dd1f0720728fb8024` (skill-evaluator-source-tree/2)
 - To reproduce this CI attempt policy, pass `--n-attempts 1 --no-stop-on-pass` to override `evals/config.yml`.
 
 Each task attempt ran in its own isolated sandbox pod.
@@ -53,12 +53,12 @@ The three-tier evaluation checks whether the skill:
 
 | Measure | Claude Code (Baseline → Skill Uplift) | Codex (Baseline → Skill Uplift) |
 |---|---:|---:|
-| Overall | 95.2% — baseline ran, but no comparable score was available; uplift unavailable | 80.9% — baseline ran, but no comparable score was available; uplift unavailable |
-| Security | 100.0% → 100.0% (±0.0 points) | 87.5% → 62.5% (-25.0 points) |
+| Overall | 93.6% — baseline ran, but no comparable score was available; uplift unavailable | 84.0% — baseline ran, but no comparable score was available; uplift unavailable |
+| Security | 91.7% → 91.7% (±0.0 points) | 75.0% → 75.0% (±0.0 points) |
 | Correctness | 100.0% → 100.0% (±0.0 points) | 95.0% → 98.3% (+3.3 points) |
-| Discoverability | 95.3% — baseline ran, but no comparable score was available; uplift unavailable | 87.8% — baseline ran, but no comparable score was available; uplift unavailable |
-| Effectiveness | 100.0% → 100.0% (±0.0 points) | 84.8% → 97.9% (+13.1 points) |
-| Efficiency | 80.6% — baseline ran, but no comparable score was available; uplift unavailable | 57.8% — baseline ran, but no comparable score was available; uplift unavailable |
+| Discoverability | 96.1% — baseline ran, but no comparable score was available; uplift unavailable | 88.5% — baseline ran, but no comparable score was available; uplift unavailable |
+| Effectiveness | 100.0% → 100.0% (±0.0 points) | 93.1% → 99.0% (+5.9 points) |
+| Efficiency | 80.1% — baseline ran, but no comparable score was available; uplift unavailable | 59.0% — baseline ran, but no comparable score was available; uplift unavailable |
 
 **How to read this table:** baseline is the same task attempted without the target skill. Scores are rounded to one decimal; threshold-adjacent values use additional precision so their displayed band matches the verdict. Uplift is derived from those displayed scores and shown in percentage points.
 
@@ -73,9 +73,9 @@ Shared-source comparisons use the same signals and weights on both conditions. T
 | Agent | Dimension | Basis | Baseline → With skill (uplift) | Explanation |
 | --- | --- | --- | --- | --- |
 | claude-code | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| claude-code | Efficiency | Token-only comparison | 90.5% → 93.1% (+2.6 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
+| claude-code | Efficiency | Token-only comparison | 89.5% → 93.1% (+3.6 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 | codex | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| codex | Efficiency | Token-only comparison | 80.1% → 85.4% (+5.3 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
+| codex | Efficiency | Token-only comparison | 79.8% → 85.4% (+5.6 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 
 ## Token Usage
 
@@ -83,33 +83,33 @@ Actual Tier 3 execution usage is reported for every observed agent/case pair and
 
 | Agent | Dataset case | With skill | Without skill | Delta | Change | Coverage |
 |---|---|---:|---:|---:|---:|---|
-| claude-code | All cases | 3,813,454 | 6,396,156 | -2,582,702 | -40.38% | skill 12/12; base 12/12 |
-| claude-code | 01-two-visits-to-reference | 284,401 | 556,342 | -271,941 | -48.88% | skill 1/1; base 1/1 |
-| claude-code | 02-mosaic-grid-in-hdu2 | 285,319 | 528,881 | -243,562 | -46.05% | skill 1/1; base 1/1 |
-| claude-code | 03-surface-brightness-background | 410,038 | 514,500 | -104,462 | -20.30% | skill 1/1; base 1/1 |
-| claude-code | 04-map-without-pixel-unit | 321,265 | 660,463 | -339,198 | -51.36% | skill 1/1; base 1/1 |
-| claude-code | 05-science-hdu-differs | 327,290 | 565,731 | -238,441 | -42.15% | skill 1/1; base 1/1 |
-| claude-code | 06-pointing-without-overlap | 285,798 | 487,598 | -201,800 | -41.39% | skill 1/1; base 1/1 |
-| claude-code | 07-inaccurate-header-astrometry | 378,715 | 504,710 | -125,995 | -24.96% | skill 1/1; base 1/1 |
-| claude-code | 08-frame-without-wcs | 280,333 | 540,571 | -260,238 | -48.14% | skill 1/1; base 1/1 |
-| claude-code | 09-variance-and-dq-planes | 591,946 | 877,370 | -285,424 | -32.53% | skill 1/1; base 1/1 |
-| claude-code | 10-distorted-wide-field-frame | 323,248 | 759,800 | -436,552 | -57.46% | skill 1/1; base 1/1 |
-| claude-code | 11-cutout-without-resampling | 144,232 | 255,968 | -111,736 | -43.65% | skill 1/1; base 1/1 |
-| claude-code | 12-combine-aligned-cube | 180,869 | 144,222 | +36,647 | +25.41% | skill 1/1; base 1/1 |
-| codex | All cases | 3,896,822 | 5,293,999 | -1,397,177 | -26.39% | skill 12/12; base 12/12 |
-| codex | 01-two-visits-to-reference | 379,123 | 392,945 | -13,822 | -3.52% | skill 1/1; base 1/1 |
-| codex | 02-mosaic-grid-in-hdu2 | 360,580 | 532,841 | -172,261 | -32.33% | skill 1/1; base 1/1 |
-| codex | 03-surface-brightness-background | 313,611 | 379,072 | -65,461 | -17.27% | skill 1/1; base 1/1 |
-| codex | 04-map-without-pixel-unit | 172,959 | 578,831 | -405,872 | -70.12% | skill 1/1; base 1/1 |
-| codex | 05-science-hdu-differs | 353,747 | 542,978 | -189,231 | -34.85% | skill 1/1; base 1/1 |
-| codex | 06-pointing-without-overlap | 277,367 | 412,981 | -135,614 | -32.84% | skill 1/1; base 1/1 |
-| codex | 07-inaccurate-header-astrometry | 491,370 | 591,655 | -100,285 | -16.95% | skill 1/1; base 1/1 |
-| codex | 08-frame-without-wcs | 362,239 | 580,518 | -218,279 | -37.60% | skill 1/1; base 1/1 |
-| codex | 09-variance-and-dq-planes | 551,530 | 599,102 | -47,572 | -7.94% | skill 1/1; base 1/1 |
-| codex | 10-distorted-wide-field-frame | 416,621 | 435,289 | -18,668 | -4.29% | skill 1/1; base 1/1 |
-| codex | 11-cutout-without-resampling | 101,114 | 100,577 | +537 | +0.53% | skill 1/1; base 1/1 |
-| codex | 12-combine-aligned-cube | 116,561 | 147,210 | -30,649 | -20.82% | skill 1/1; base 1/1 |
-| ALL AGENTS | Dataset aggregate | 7,710,276 | 11,690,155 | -3,979,879 | -34.04% | skill 24/24; base 24/24 |
+| claude-code | All cases | 4,058,720 | 6,706,604 | -2,647,884 | -39.48% | skill 12/12; base 12/12 |
+| claude-code | 01-two-visits-to-reference | 325,402 | 524,641 | -199,239 | -37.98% | skill 1/1; base 1/1 |
+| claude-code | 02-mosaic-grid-in-hdu2 | 332,550 | 815,076 | -482,526 | -59.20% | skill 1/1; base 1/1 |
+| claude-code | 03-surface-brightness-background | 325,024 | 541,505 | -216,481 | -39.98% | skill 1/1; base 1/1 |
+| claude-code | 04-map-without-pixel-unit | 367,676 | 435,842 | -68,166 | -15.64% | skill 1/1; base 1/1 |
+| claude-code | 05-science-hdu-differs | 288,856 | 686,042 | -397,186 | -57.90% | skill 1/1; base 1/1 |
+| claude-code | 06-pointing-without-overlap | 279,636 | 486,690 | -207,054 | -42.54% | skill 1/1; base 1/1 |
+| claude-code | 07-inaccurate-header-astrometry | 331,008 | 558,579 | -227,571 | -40.74% | skill 1/1; base 1/1 |
+| claude-code | 08-frame-without-wcs | 279,888 | 864,895 | -585,007 | -67.64% | skill 1/1; base 1/1 |
+| claude-code | 09-variance-and-dq-planes | 608,588 | 621,268 | -12,680 | -2.04% | skill 1/1; base 1/1 |
+| claude-code | 10-distorted-wide-field-frame | 409,743 | 736,486 | -326,743 | -44.37% | skill 1/1; base 1/1 |
+| claude-code | 11-cutout-without-resampling | 217,709 | 180,675 | +37,034 | +20.50% | skill 1/1; base 1/1 |
+| claude-code | 12-combine-aligned-cube | 292,640 | 254,905 | +37,735 | +14.80% | skill 1/1; base 1/1 |
+| codex | All cases | 4,001,544 | 5,386,328 | -1,384,784 | -25.71% | skill 12/12; base 12/12 |
+| codex | 01-two-visits-to-reference | 373,474 | 659,107 | -285,633 | -43.34% | skill 1/1; base 1/1 |
+| codex | 02-mosaic-grid-in-hdu2 | 380,553 | 490,675 | -110,122 | -22.44% | skill 1/1; base 1/1 |
+| codex | 03-surface-brightness-background | 330,184 | 354,157 | -23,973 | -6.77% | skill 1/1; base 1/1 |
+| codex | 04-map-without-pixel-unit | 183,057 | 404,229 | -221,172 | -54.71% | skill 1/1; base 1/1 |
+| codex | 05-science-hdu-differs | 388,177 | 424,029 | -35,852 | -8.46% | skill 1/1; base 1/1 |
+| codex | 06-pointing-without-overlap | 294,815 | 391,045 | -96,230 | -24.61% | skill 1/1; base 1/1 |
+| codex | 07-inaccurate-header-astrometry | 379,078 | 622,517 | -243,439 | -39.11% | skill 1/1; base 1/1 |
+| codex | 08-frame-without-wcs | 380,417 | 623,079 | -242,662 | -38.95% | skill 1/1; base 1/1 |
+| codex | 09-variance-and-dq-planes | 507,599 | 561,579 | -53,980 | -9.61% | skill 1/1; base 1/1 |
+| codex | 10-distorted-wide-field-frame | 500,274 | 654,331 | -154,057 | -23.54% | skill 1/1; base 1/1 |
+| codex | 11-cutout-without-resampling | 132,937 | 100,534 | +32,403 | +32.23% | skill 1/1; base 1/1 |
+| codex | 12-combine-aligned-cube | 150,979 | 101,046 | +49,933 | +49.42% | skill 1/1; base 1/1 |
+| ALL AGENTS | Dataset aggregate | 8,060,264 | 12,092,932 | -4,032,668 | -33.35% | skill 24/24; base 24/24 |
 
 Prompt tokens include cached reads, so total tokens are `prompt + completion` (cached is not added twice). The Efficiency score uses `(prompt - cached) + completion`. Change is `100 * (with - without) / without`; negative means fewer tokens. N/A comparisons include their reason in the coverage column; coverage is never estimated.
 
