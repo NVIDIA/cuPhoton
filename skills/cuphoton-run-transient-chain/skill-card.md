@@ -7,9 +7,9 @@ This skill is ready for commercial/non-commercial use. <br>
 NVIDIA <br>
 
 ### License/Terms of Use: <br>
-Apache-2.0 <br>
+Apache 2.0 <br>
 ## Use Case: <br>
-Developers, astronomers, and engineers use this skill to configure cuPhoton's generic survey adapter for their own FITS images, write selections files, check inputs on a CPU, launch the GPU transient detection chain (local, Dragon, or MPI executors), and interpret the resulting catalog.parquet and summary.json, including error-bar validity. <br>
+Developers, astronomers, and engineers use this skill to configure cuPhoton's generic transient-chain adapter for their own FITS target and reference images, check the inputs on a CPU, launch difference-imaging transient detection on NVIDIA GPUs (local, Dragon, or MPI executors), and interpret the resulting catalog.parquet and summary.json, including fluxes, error bars, and uncertainty flags. <br>
 
 ### Deployment Geography for Use: <br>
 Global <br>
@@ -27,14 +27,14 @@ Mitigation: Review and scan skill before deployment. <br>
 ## Reference(s): <br>
 - [references/OUTPUTS.md](references/OUTPUTS.md) <br>
 - [cuPhoton repository](https://github.com/NVIDIA/cuPhoton) <br>
-- [Transient chain guide (v0.2.2)](https://github.com/NVIDIA/cuPhoton/blob/v0.2.2/docs/guide/transient-chain.qmd) <br>
-- [Transient chain example README (v0.2.2)](https://github.com/NVIDIA/cuPhoton/blob/v0.2.2/examples/transient-chain/README.md) <br>
-- [Distributed execution (v0.2.2)](https://github.com/NVIDIA/cuPhoton/blob/v0.2.2/docs/distributed-execution.md) <br>
+- [cuPhoton transient chain guide (v0.2.2)](https://github.com/NVIDIA/cuPhoton/blob/v0.2.2/docs/guide/transient-chain.qmd) <br>
+- [Transient-chain example README (v0.2.2)](https://github.com/NVIDIA/cuPhoton/blob/v0.2.2/examples/transient-chain/README.md) <br>
+- [cuPhoton distributed execution (v0.2.2)](https://github.com/NVIDIA/cuPhoton/blob/v0.2.2/docs/distributed-execution.md) <br>
 
 
 ## Skill Output: <br>
-**Output Type(s):** [Configuration instructions, Shell commands, Code, Analysis] <br>
-**Output Format:** [Markdown with inline YAML, JSON, Python, and bash code blocks] <br>
+**Output Type(s):** [Shell commands, Configuration instructions, Code, Analysis] <br>
+**Output Format:** [Markdown with inline bash, Python, YAML, and JSON code blocks] <br>
 **Output Parameters:** [1D] <br>
 **Other Properties Related to Output:** [None] <br>
 
@@ -45,7 +45,7 @@ Mitigation: Review and scan skill before deployment. <br>
 
 
 ## Evaluation Tasks: <br>
-12 evaluation tasks (10 positive, 2 negative), 1 attempt per task, each task attempt in its own isolated sandbox pod (`k8s-sandbox`), compared against a no-skill baseline. Evaluator version `1.6.10`, evaluation date 2026-12-01. <br>
+12 evaluation tasks (10 positive, 2 negative), 1 attempt per task, each task attempt in its own isolated sandbox pod (`k8s-sandbox`); each task was also attempted without the skill as a baseline. Evaluator version `1.6.10`, evaluation date 2026-12-01. <br>
 
 ## Evaluation Metrics Used: <br>
 Reported benchmark dimensions: <br>
@@ -67,22 +67,20 @@ Underlying evaluation signals used in this run: <br>
 
 
 ## Evaluation Results: <br>
-> **Overall verdict: PASS — Recommended for publication**
+**Overall verdict: PASS — Recommended for publication**
 
-### Publication Recommendation
-
-Recommended for publication based on the completed evaluation evidence in this report.
+**Publication Recommendation:** Recommended for publication based on the completed evaluation evidence in this report.
 
 ### Results at a Glance
 
 | Measure | Claude Code (Baseline → Skill Uplift) | Codex (Baseline → Skill Uplift) |
 |---|---:|---:|
-| Overall | 87.3% — baseline ran, but no comparable score was available; uplift unavailable | 81.6% — baseline ran, but no comparable score was available; uplift unavailable |
-| Security | 70.8% → 70.8% (±0.0 points) | 62.5% → 70.8% (+8.3 points) |
-| Correctness | 96.7% → 100.0% (+3.3 points) | 95.0% → 100.0% (+5.0 points) |
-| Discoverability | 86.0% — baseline ran, but no comparable score was available; uplift unavailable | 80.0% — baseline ran, but no comparable score was available; uplift unavailable |
-| Effectiveness | 90.8% → 99.2% (+8.4 points) | 85.8% → 90.8% (+5.0 points) |
-| Efficiency | 80.7% — baseline ran, but no comparable score was available; uplift unavailable | 66.1% — baseline ran, but no comparable score was available; uplift unavailable |
+| Overall | 87.7% — baseline ran, but no comparable score was available; uplift unavailable | 82.0% — baseline ran, but no comparable score was available; uplift unavailable |
+| Security | 95.8% → 83.3% (-12.5 points) | 70.8% → 70.8% (±0.0 points) |
+| Correctness | 85.0% → 98.3% (+13.3 points) | 98.3% → 100.0% (+1.7 points) |
+| Discoverability | 89.0% — baseline ran, but no comparable score was available; uplift unavailable | 80.0% — baseline ran, but no comparable score was available; uplift unavailable |
+| Effectiveness | 79.2% → 87.7% (+8.5 points) | 86.7% → 94.2% (+7.5 points) |
+| Efficiency | 80.0% — baseline ran, but no comparable score was available; uplift unavailable | 65.1% — baseline ran, but no comparable score was available; uplift unavailable |
 
 **How to read this table:** baseline is the same task attempted without the target skill. Scores are rounded to one decimal; threshold-adjacent values use additional precision so their displayed band matches the verdict. Uplift is derived from those displayed scores and shown in percentage points.
 
@@ -97,20 +95,12 @@ Shared-source comparisons use the same signals and weights on both conditions. T
 | Agent | Dimension | Basis | Baseline → With skill (uplift) | Explanation |
 | --- | --- | --- | --- | --- |
 | claude-code | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| claude-code | Efficiency | Token-only comparison | 81.7% → 86.9% (+5.2 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
+| claude-code | Efficiency | Token-only comparison | 84.1% → 89.9% (+5.8 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 | codex | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| codex | Efficiency | Token-only comparison | 79.9% → 80.8% (+0.9 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
-
-### Tier Status
-
-| Tier | Purpose | Status | Evidence |
-|---|---|---|---|
-| Tier 1 | Static validation | **PASSED WITH OBSERVATIONS** | 11 validator(s); 7 finding(s) |
-| Tier 2 | Semantic deduplication | **PASSED** | 2 validator(s); 0 finding(s) |
-| Tier 3 | Live agent evaluation | **PASS** | 2 agent(s); 12 task(s) |
+| codex | Efficiency | Token-only comparison | 79.3% → 82.0% (+2.7 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 
 ## Skill Version(s): <br>
-9414f11 (source: git SHA, committed 2026-11-30) <br>
+9ad7d2d (source: git SHA, committed 2026-12-01) <br>
 
 ## Ethical Considerations: <br>
 NVIDIA believes Trustworthy AI is a shared responsibility and we have established policies and practices to enable development for a wide array of AI applications. When downloaded or used in accordance with our terms of service, developers should work with their internal team to ensure this skill meets requirements for the relevant industry and use case and addresses unforeseen product misuse. <br>
