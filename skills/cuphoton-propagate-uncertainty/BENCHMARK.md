@@ -14,13 +14,13 @@ Recommended for publication based on the completed evaluation evidence in this r
 - Evaluator version: `1.6.10`
 - Agents: Claude Code (`aws/anthropic/bedrock-claude-opus-5-5`), Codex (`openai/openai/gpt-6.1-sol`)
 - Tasks: 12 evaluation tasks (10 positive, 2 negative)
-- Dataset digest: `sha256:ab0823338bc2661fc0afe613e52ad556b09c1b2f28aace28df09538c96ad9e1b` (skill-evaluator-dataset-snapshot/1)
+- Dataset digest: `sha256:36c779682007b6fb7b73ecc5fc9cc9cbb55783b8268bdd25193b336e147444e4` (skill-evaluator-dataset-snapshot/1)
 - Attempts per task: 1
 - Environment: `k8s-sandbox`
 - Tier 2 evidence: required for publication
 - Tier 3 evidence: required for publication
-- Tier 3 run ID: `20261201_000934_956_4c5ba2644d03`
-- Source digest: `sha256:4176263117eade8d9da1a365ffc51eaf451caf573b441ca254cdd715508fda68` (skill-evaluator-source-tree/2)
+- Tier 3 run ID: `20261201_030350_263_9effbd37cb7c`
+- Source digest: `sha256:63edc389e277cca02e3fe3a9fa06beb7e6811244e7812a58758da401f0223eb5` (skill-evaluator-source-tree/2)
 - To reproduce this CI attempt policy, pass `--n-attempts 1 --no-stop-on-pass` to override `evals/config.yml`.
 
 Each task attempt ran in its own isolated sandbox pod.
@@ -53,12 +53,12 @@ The three-tier evaluation checks whether the skill:
 
 | Measure | Claude Code (Baseline → Skill Uplift) | Codex (Baseline → Skill Uplift) |
 |---|---:|---:|
-| Overall | 95.4% — baseline ran, but no comparable score was available; uplift unavailable | 86.8% — baseline ran, but no comparable score was available; uplift unavailable |
-| Security | 91.7% → 100.0% (+8.3 points) | 79.2% → 91.7% (+12.5 points) |
-| Correctness | 91.7% → 98.3% (+6.6 points) | 93.3% → 100.0% (+6.7 points) |
-| Discoverability | 97.3% — baseline ran, but no comparable score was available; uplift unavailable | 87.5% — baseline ran, but no comparable score was available; uplift unavailable |
-| Effectiveness | 79.9% → 96.9% (+17.0 points) | 72.4% → 92.6% (+20.2 points) |
-| Efficiency | 84.6% — baseline ran, but no comparable score was available; uplift unavailable | 62.3% — baseline ran, but no comparable score was available; uplift unavailable |
+| Overall | 93.6% — baseline ran, but no comparable score was available; uplift unavailable | 81.8% — baseline ran, but no comparable score was available; uplift unavailable |
+| Security | 100.0% → 100.0% (±0.0 points) | 87.5% → 75.0% (-12.5 points) |
+| Correctness | 90.0% → 98.3% (+8.3 points) | 93.3% → 98.3% (+5.0 points) |
+| Discoverability | 95.5% — baseline ran, but no comparable score was available; uplift unavailable | 83.0% — baseline ran, but no comparable score was available; uplift unavailable |
+| Effectiveness | 81.0% → 90.6% (+9.6 points) | 76.9% → 87.9% (+11.0 points) |
+| Efficiency | 83.4% — baseline ran, but no comparable score was available; uplift unavailable | 64.7% — baseline ran, but no comparable score was available; uplift unavailable |
 
 **How to read this table:** baseline is the same task attempted without the target skill. Scores are rounded to one decimal; threshold-adjacent values use additional precision so their displayed band matches the verdict. Uplift is derived from those displayed scores and shown in percentage points.
 
@@ -73,9 +73,9 @@ Shared-source comparisons use the same signals and weights on both conditions. T
 | Agent | Dimension | Basis | Baseline → With skill (uplift) | Explanation |
 | --- | --- | --- | --- | --- |
 | claude-code | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| claude-code | Efficiency | Token-only comparison | 87.6% → 93.7% (+6.1 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
+| claude-code | Efficiency | Token-only comparison | 87.3% → 92.5% (+5.2 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 | codex | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| codex | Efficiency | Token-only comparison | 78.1% → 82.8% (+4.7 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
+| codex | Efficiency | Token-only comparison | 78.3% → 82.0% (+3.7 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 
 ## Token Usage
 
@@ -83,33 +83,33 @@ Actual Tier 3 execution usage is reported for every observed agent/case pair and
 
 | Agent | Dataset case | With skill | Without skill | Delta | Change | Coverage |
 |---|---|---:|---:|---:|---:|---|
-| claude-code | All cases | 2,934,151 | 6,387,414 | -3,453,263 | -54.06% | skill 12/12; base 12/12 |
-| claude-code | 01-weight-map-flux-error | 333,841 | 406,674 | -72,833 | -17.91% | skill 1/1; base 1/1 |
-| claude-code | 02-closed-form-shifted-reference | 343,770 | 1,115,936 | -772,166 | -69.19% | skill 1/1; base 1/1 |
-| claude-code | 03-measured-factor-resampled-image | 425,798 | 495,240 | -69,442 | -14.02% | skill 1/1; base 1/1 |
-| claude-code | 04-rotated-grid-undefined-factor | 296,141 | 1,029,619 | -733,478 | -71.24% | skill 1/1; base 1/1 |
-| claude-code | 05-dipole-without-variance-plane | 338,472 | 562,880 | -224,408 | -39.87% | skill 1/1; base 1/1 |
-| claude-code | 06-pull-test-injected-sources | 328,550 | 362,160 | -33,610 | -9.28% | skill 1/1; base 1/1 |
-| claude-code | 07-factor-below-one | 285,117 | 437,625 | -152,508 | -34.85% | skill 1/1; base 1/1 |
-| claude-code | 08-budget-excluded-correlation | 122,392 | 406,165 | -283,773 | -69.87% | skill 1/1; base 1/1 |
-| claude-code | 09-budget-invalid-row-and-sky-term | 122,257 | 231,844 | -109,587 | -47.27% | skill 1/1; base 1/1 |
-| claude-code | 10-disabled-budget-and-config | 121,788 | 1,124,390 | -1,002,602 | -89.17% | skill 1/1; base 1/1 |
-| claude-code | 11-bootstrap-median-interval | 106,895 | 106,566 | +329 | +0.31% | skill 1/1; base 1/1 |
-| claude-code | 12-ensemble-surrogate-spread | 109,130 | 108,315 | +815 | +0.75% | skill 1/1; base 1/1 |
-| codex | All cases | 4,209,610 | 6,187,621 | -1,978,011 | -31.97% | skill 12/12; base 12/12 |
-| codex | 01-weight-map-flux-error | 402,444 | 368,494 | +33,950 | +9.21% | skill 1/1; base 1/1 |
-| codex | 02-closed-form-shifted-reference | 487,486 | 1,150,238 | -662,752 | -57.62% | skill 1/1; base 1/1 |
-| codex | 03-measured-factor-resampled-image | 482,645 | 670,484 | -187,839 | -28.02% | skill 1/1; base 1/1 |
-| codex | 04-rotated-grid-undefined-factor | 474,777 | 1,041,838 | -567,061 | -54.43% | skill 1/1; base 1/1 |
-| codex | 05-dipole-without-variance-plane | 535,919 | 520,998 | +14,921 | +2.86% | skill 1/1; base 1/1 |
-| codex | 06-pull-test-injected-sources | 710,547 | 667,252 | +43,295 | +6.49% | skill 1/1; base 1/1 |
-| codex | 07-factor-below-one | 364,891 | 580,910 | -216,019 | -37.19% | skill 1/1; base 1/1 |
-| codex | 08-budget-excluded-correlation | 388,503 | 386,362 | +2,141 | +0.55% | skill 1/1; base 1/1 |
-| codex | 09-budget-invalid-row-and-sky-term | 153,992 | 319,260 | -165,268 | -51.77% | skill 1/1; base 1/1 |
-| codex | 10-disabled-budget-and-config | 80,333 | 370,068 | -289,735 | -78.29% | skill 1/1; base 1/1 |
-| codex | 11-bootstrap-median-interval | 55,426 | 55,253 | +173 | +0.31% | skill 1/1; base 1/1 |
-| codex | 12-ensemble-surrogate-spread | 72,647 | 56,464 | +16,183 | +28.66% | skill 1/1; base 1/1 |
-| ALL AGENTS | Dataset aggregate | 7,143,761 | 12,575,035 | -5,431,274 | -43.19% | skill 24/24; base 24/24 |
+| claude-code | All cases | 3,190,685 | 6,536,358 | -3,345,673 | -51.19% | skill 12/12; base 12/12 |
+| claude-code | 01-weight-map-flux-error | 341,139 | 477,028 | -135,889 | -28.49% | skill 1/1; base 1/1 |
+| claude-code | 02-closed-form-shifted-reference | 409,910 | 896,580 | -486,670 | -54.28% | skill 1/1; base 1/1 |
+| claude-code | 03-measured-factor-resampled-image | 487,325 | 491,526 | -4,201 | -0.85% | skill 1/1; base 1/1 |
+| claude-code | 04-rotated-grid-undefined-factor | 348,988 | 1,380,264 | -1,031,276 | -74.72% | skill 1/1; base 1/1 |
+| claude-code | 05-dipole-without-variance-plane | 349,499 | 738,511 | -389,012 | -52.68% | skill 1/1; base 1/1 |
+| claude-code | 06-factor-for-weighted-forced-flux | 346,218 | 506,442 | -160,224 | -31.64% | skill 1/1; base 1/1 |
+| claude-code | 07-factor-below-one | 252,420 | 632,275 | -379,855 | -60.08% | skill 1/1; base 1/1 |
+| claude-code | 08-budget-excluded-correlation | 180,679 | 488,104 | -307,425 | -62.98% | skill 1/1; base 1/1 |
+| claude-code | 09-budget-invalid-row-and-sky-term | 129,207 | 522,919 | -393,712 | -75.29% | skill 1/1; base 1/1 |
+| claude-code | 10-disabled-budget | 127,955 | 186,810 | -58,855 | -31.51% | skill 1/1; base 1/1 |
+| claude-code | 11-bootstrap-median-interval | 106,846 | 106,480 | +366 | +0.34% | skill 1/1; base 1/1 |
+| claude-code | 12-ensemble-surrogate-spread | 110,499 | 109,419 | +1,080 | +0.99% | skill 1/1; base 1/1 |
+| codex | All cases | 4,544,626 | 6,100,927 | -1,556,301 | -25.51% | skill 12/12; base 12/12 |
+| codex | 01-weight-map-flux-error | 287,977 | 276,827 | +11,150 | +4.03% | skill 1/1; base 1/1 |
+| codex | 02-closed-form-shifted-reference | 577,316 | 1,156,262 | -578,946 | -50.07% | skill 1/1; base 1/1 |
+| codex | 03-measured-factor-resampled-image | 483,055 | 627,124 | -144,069 | -22.97% | skill 1/1; base 1/1 |
+| codex | 04-rotated-grid-undefined-factor | 788,493 | 920,001 | -131,508 | -14.29% | skill 1/1; base 1/1 |
+| codex | 05-dipole-without-variance-plane | 538,626 | 464,313 | +74,313 | +16.00% | skill 1/1; base 1/1 |
+| codex | 06-factor-for-weighted-forced-flux | 418,292 | 564,257 | -145,965 | -25.87% | skill 1/1; base 1/1 |
+| codex | 07-factor-below-one | 382,897 | 599,472 | -216,575 | -36.13% | skill 1/1; base 1/1 |
+| codex | 08-budget-excluded-correlation | 330,219 | 585,497 | -255,278 | -43.60% | skill 1/1; base 1/1 |
+| codex | 09-budget-invalid-row-and-sky-term | 188,061 | 310,045 | -121,984 | -39.34% | skill 1/1; base 1/1 |
+| codex | 10-disabled-budget | 410,360 | 473,773 | -63,413 | -13.38% | skill 1/1; base 1/1 |
+| codex | 11-bootstrap-median-interval | 56,553 | 55,662 | +891 | +1.60% | skill 1/1; base 1/1 |
+| codex | 12-ensemble-surrogate-spread | 82,777 | 67,694 | +15,083 | +22.28% | skill 1/1; base 1/1 |
+| ALL AGENTS | Dataset aggregate | 7,735,311 | 12,637,285 | -4,901,974 | -38.79% | skill 24/24; base 24/24 |
 
 Prompt tokens include cached reads, so total tokens are `prompt + completion` (cached is not added twice). The Efficiency score uses `(prompt - cached) + completion`. Change is `100 * (with - without) / without`; negative means fewer tokens. N/A comparisons include their reason in the coverage column; coverage is never estimated.
 
@@ -128,7 +128,7 @@ Prompt tokens include cached reads, so total tokens are `prompt + completion` (c
 
 - **MEDIUM** SCHEMA/body_recommended_section: Missing recommended section: '## Instructions' (`skills/cuphoton-propagate-uncertainty/SKILL.md`)
 - **MEDIUM** SCHEMA/body_recommended_section: Missing recommended section: '## Examples' (`skills/cuphoton-propagate-uncertainty/SKILL.md`)
-- **LOW** QUALITY/quality_discoverability: Description very long (393 chars, recommend 50-150) (`skills/cuphoton-propagate-uncertainty/SKILL.md`)
+- **LOW** QUALITY/quality_discoverability: Description very long (390 chars, recommend 50-150) (`skills/cuphoton-propagate-uncertainty/SKILL.md`)
 - **LOW** QUALITY/quality_discoverability: No '## Purpose' section (`skills/cuphoton-propagate-uncertainty/SKILL.md`)
 - **LOW** QUALITY/quality_reliability: No prerequisites/requirements documented (`skills/cuphoton-propagate-uncertainty/SKILL.md`)
 - 3 additional finding(s) are available in the full evaluation artifacts.

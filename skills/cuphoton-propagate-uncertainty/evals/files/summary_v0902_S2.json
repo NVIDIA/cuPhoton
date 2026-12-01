@@ -13,6 +13,10 @@
    "fit"
   ],
   "excluded": {},
-  "disabled": true
+  "disabled": true,
+  "single_candidates": 5,
+  "single_fitted": 0,
+  "single_fallback": 0,
+  "single_model": null
  }
 }

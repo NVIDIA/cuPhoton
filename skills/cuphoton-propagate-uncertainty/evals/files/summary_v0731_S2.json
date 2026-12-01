@@ -69,6 +69,10 @@
     "position_x": "closed_form",
     "position_y": "closed_form"
    }
-  }
+  },
+  "single_candidates": 5,
+  "single_fitted": 5,
+  "single_fallback": 0,
+  "single_model": "circular"
  }
 }
