@@ -72,7 +72,7 @@ a checkout of the `v0.2.2` tag. It has four parts:
 Run these from the skill directory (the one that holds `SKILL.md`) on
 Linux, in an environment that has `pip install cuphoton==0.2.2` and no
 extra. Each block is followed by what it printed with 0.2.2. The last two
-blocks clone the public repository and need `git` and network access.
+blocks fetch from the public repository and need `git` and network access.
 
 Command groups, the commands of the groups the cases cite, and the
 `--executor` and `--devices` options (cases 01 to 10):
@@ -309,14 +309,16 @@ PYTHON
 16 8
 ```
 
-Paths and tag URLs in the expected outputs, against a clone of the tag
+Paths and tag URLs in the expected outputs, against a checkout of the tag
 (all positive cases). The other lines are the import-path line of
 `launch.py`, the number of checkpoint files in the tree, and the number of
 files that mention plate solving or lens modeling:
 
 ```bash
 SRC=$(mktemp -d)
-git clone -q --depth 1 --branch v0.2.2 https://github.com/NVIDIA/cuPhoton "$SRC" 2>/dev/null
+git -C "$SRC" init -q
+git -C "$SRC" fetch --quiet --depth 1 https://github.com/NVIDIA/cuPhoton refs/tags/v0.2.2
+git -C "$SRC" checkout --quiet --detach FETCH_HEAD
 python - "$SRC" <<'PY'
 import json, pathlib, re, sys
 
