@@ -513,17 +513,28 @@ detections, refer to
 ### Reference catalog
 
 `compare_catalogs.py` matches the chain's candidates to a reference catalog
-within 1.5 pixels and reports the differences.
+within 1.5 pixels and summarizes the agreement for each detector-exposure.
 
 ```bash
 python examples/transient-chain/compare_catalogs.py --ours out/catalog.parquet \
     --reference reference.csv --out report.json
 ```
 
-The report gives position and parameter differences, not normalized
-residuals. To test the error bars against a reference that carries its own
-errors, divide each difference by the quadrature sum of both catalogs'
-errors.
+The report has one entry per detector-exposure. It gives the match counts
+and fractions and the number of matches with identical positions. It gives
+the largest relative difference of `peak_abs_sigma` and `pixel_count` over
+all matches, and of each dipole-fit parameter and `chi_square` over the
+matches that converged. When the reference has a `score_mean` column, it adds
+the median absolute difference from the chain's `probability`. The report
+holds no flux, no error column and no per-candidate difference. It does not
+test the error bars.
+
+To test the error bars against a reference that carries its own errors,
+match the two catalogs by detector-exposure and pixel position. Then divide
+each difference by the quadrature sum of both catalogs' errors. For correct
+and independent error bars the ratios scatter with unit width. A reference
+measured on the same exposure shares its pixel noise. Its ratios scatter by
+less than 1 even for correct error bars.
 
 ### Coverage on injected sources
 
