@@ -78,7 +78,9 @@ WCS solutions that reference other HDUs also need those distortion tables.
 ## Explain which reader ran
 
 Report the selected HDUs, section, output shapes and dtypes. Read `reader`,
-`location`, and `fallback_reason` from `result.metadata()`. The reader
+`location`, and `fallback_reason` from `result.metadata()`. Without a
+`reader` argument the call uses Astropy and records no fallback. Pass
+`reader="auto"` or `"xdr"` to request xDR. The reader
 decision covers the entire request. An uncompressed cutout, FITS scaling or
 integer `BLANK` values, unsupported compression, or missing GPU prerequisites
 can select Astropy for all planes under `auto`. Use the recorded reason.

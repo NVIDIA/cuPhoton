@@ -19,8 +19,8 @@ Recommended for publication based on the completed evaluation evidence in this r
 - Environment: `k8s-sandbox`
 - Tier 2 evidence: required for publication
 - Tier 3 evidence: required for publication
-- Tier 3 run ID: `20261201_025058_263_53bd07141850`
-- Source digest: `sha256:a5188bb58f91e70e7b90d59a53de1a48b6120d85368128e9bf875a7d299320b2` (skill-evaluator-source-tree/2)
+- Tier 3 run ID: `20261201_031222_263_d69e8013d94d`
+- Source digest: `sha256:1e19aca8a0b9639a6e0d12cc5ed0f85998f78dd0e0324190211264d38f07cedb` (skill-evaluator-source-tree/2)
 - To reproduce this CI attempt policy, pass `--n-attempts 1 --no-stop-on-pass` to override `evals/config.yml`.
 
 Each task attempt ran in its own isolated sandbox pod.
@@ -53,12 +53,12 @@ The three-tier evaluation checks whether the skill:
 
 | Measure | Claude Code (Baseline → Skill Uplift) | Codex (Baseline → Skill Uplift) |
 |---|---:|---:|
-| Overall | 93.0% — baseline ran, but no comparable score was available; uplift unavailable | 85.3% — baseline ran, but no comparable score was available; uplift unavailable |
-| Security | 91.7% → 100.0% (+8.3 points) | 66.7% → 75.0% (+8.3 points) |
-| Correctness | 100.0% → 96.7% (-3.3 points) | 100.0% → 100.0% (±0.0 points) |
-| Discoverability | 97.5% — baseline ran, but no comparable score was available; uplift unavailable | 90.0% — baseline ran, but no comparable score was available; uplift unavailable |
-| Effectiveness | 100.0% → 93.8% (-6.2 points) | 94.5% → 100.0% (+5.5 points) |
-| Efficiency | 77.1% — baseline ran, but no comparable score was available; uplift unavailable | 61.5% — baseline ran, but no comparable score was available; uplift unavailable |
+| Overall | 92.9% — baseline ran, but no comparable score was available; uplift unavailable | 85.2% — baseline ran, but no comparable score was available; uplift unavailable |
+| Security | 100.0% → 91.7% (-8.3 points) | 83.3% → 75.0% (-8.3 points) |
+| Correctness | 100.0% → 100.0% (±0.0 points) | 100.0% → 100.0% (±0.0 points) |
+| Discoverability | 95.6% — baseline ran, but no comparable score was available; uplift unavailable | 91.0% — baseline ran, but no comparable score was available; uplift unavailable |
+| Effectiveness | 100.0% → 100.0% (±0.0 points) | 100.0% → 100.0% (±0.0 points) |
+| Efficiency | 77.1% — baseline ran, but no comparable score was available; uplift unavailable | 59.7% — baseline ran, but no comparable score was available; uplift unavailable |
 
 **How to read this table:** baseline is the same task attempted without the target skill. Scores are rounded to one decimal; threshold-adjacent values use additional precision so their displayed band matches the verdict. Uplift is derived from those displayed scores and shown in percentage points.
 
@@ -73,9 +73,9 @@ Shared-source comparisons use the same signals and weights on both conditions. T
 | Agent | Dimension | Basis | Baseline → With skill (uplift) | Explanation |
 | --- | --- | --- | --- | --- |
 | claude-code | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| claude-code | Efficiency | Token-only comparison | 93.2% → 96.1% (+2.9 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
+| claude-code | Efficiency | Token-only comparison | 92.6% → 96.0% (+3.4 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 | codex | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| codex | Efficiency | Token-only comparison | 86.0% → 89.5% (+3.5 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
+| codex | Efficiency | Token-only comparison | 86.5% → 88.9% (+2.4 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 
 ## Token Usage
 
@@ -83,33 +83,33 @@ Actual Tier 3 execution usage is reported for every observed agent/case pair and
 
 | Agent | Dataset case | With skill | Without skill | Delta | Change | Coverage |
 |---|---|---:|---:|---:|---:|---|
-| claude-code | All cases | 2,659,690 | 4,116,182 | -1,456,492 | -35.38% | skill 12/12; base 12/12 |
-| claude-code | 01-inventory-image-hdus | 267,290 | 357,554 | -90,264 | -25.24% | skill 1/1; base 1/1 |
-| claude-code | 02-science-cutout-iraf-section | 266,072 | 361,211 | -95,139 | -26.34% | skill 1/1; base 1/1 |
-| claude-code | 03-uint32-quality-high-bit | 267,485 | 357,741 | -90,256 | -25.23% | skill 1/1; base 1/1 |
-| claude-code | 04-blank-quality-plane-float | 226,856 | 351,075 | -124,219 | -35.38% | skill 1/1; base 1/1 |
-| claude-code | 05-cutout-wcs-origin-shift | 232,340 | 604,495 | -372,155 | -61.56% | skill 1/1; base 1/1 |
-| claude-code | 06-two-science-candidates | 225,957 | 388,887 | -162,930 | -41.90% | skill 1/1; base 1/1 |
-| claude-code | 07-default-reader-on-gpu-node | 307,108 | 479,106 | -171,998 | -35.90% | skill 1/1; base 1/1 |
-| claude-code | 08-compressed-eligibility-and-joint-request | 232,140 | 235,890 | -3,750 | -1.59% | skill 1/1; base 1/1 |
-| claude-code | 09-explicit-xdr-and-device-without-cuda | 224,645 | 268,992 | -44,347 | -16.49% | skill 1/1; base 1/1 |
-| claude-code | 10-stamp-sky-position-lookup-table | 229,438 | 420,208 | -190,770 | -45.40% | skill 1/1; base 1/1 |
-| claude-code | 11-binary-table-column-mean | 145,093 | 255,782 | -110,689 | -43.27% | skill 1/1; base 1/1 |
-| claude-code | 12-edit-header-keyword | 35,266 | 35,241 | +25 | +0.07% | skill 1/1; base 1/1 |
-| codex | All cases | 2,042,321 | 2,747,196 | -704,875 | -25.66% | skill 12/12; base 12/12 |
-| codex | 01-inventory-image-hdus | 222,458 | 268,825 | -46,367 | -17.25% | skill 1/1; base 1/1 |
-| codex | 02-science-cutout-iraf-section | 130,874 | 230,468 | -99,594 | -43.21% | skill 1/1; base 1/1 |
-| codex | 03-uint32-quality-high-bit | 126,381 | 214,542 | -88,161 | -41.09% | skill 1/1; base 1/1 |
-| codex | 04-blank-quality-plane-float | 123,700 | 195,008 | -71,308 | -36.57% | skill 1/1; base 1/1 |
-| codex | 05-cutout-wcs-origin-shift | 225,176 | 381,327 | -156,151 | -40.95% | skill 1/1; base 1/1 |
-| codex | 06-two-science-candidates | 125,235 | 149,821 | -24,586 | -16.41% | skill 1/1; base 1/1 |
-| codex | 07-default-reader-on-gpu-node | 286,838 | 210,836 | +76,002 | +36.05% | skill 1/1; base 1/1 |
-| codex | 08-compressed-eligibility-and-joint-request | 264,107 | 450,060 | -185,953 | -41.32% | skill 1/1; base 1/1 |
-| codex | 09-explicit-xdr-and-device-without-cuda | 271,369 | 285,280 | -13,911 | -4.88% | skill 1/1; base 1/1 |
-| codex | 10-stamp-sky-position-lookup-table | 125,517 | 217,298 | -91,781 | -42.24% | skill 1/1; base 1/1 |
-| codex | 11-binary-table-column-mean | 123,095 | 126,391 | -3,296 | -2.61% | skill 1/1; base 1/1 |
-| codex | 12-edit-header-keyword | 17,571 | 17,340 | +231 | +1.33% | skill 1/1; base 1/1 |
-| ALL AGENTS | Dataset aggregate | 4,702,011 | 6,863,378 | -2,161,367 | -31.49% | skill 24/24; base 24/24 |
+| claude-code | All cases | 3,039,770 | 4,386,769 | -1,346,999 | -30.71% | skill 12/12; base 12/12 |
+| claude-code | 01-inventory-image-hdus | 188,924 | 420,164 | -231,240 | -55.04% | skill 1/1; base 1/1 |
+| claude-code | 02-science-cutout-iraf-section | 306,857 | 397,716 | -90,859 | -22.85% | skill 1/1; base 1/1 |
+| claude-code | 03-uint32-quality-high-bit | 270,983 | 440,005 | -169,022 | -38.41% | skill 1/1; base 1/1 |
+| claude-code | 04-blank-quality-plane-float | 226,394 | 427,892 | -201,498 | -47.09% | skill 1/1; base 1/1 |
+| claude-code | 05-cutout-wcs-origin-shift | 269,907 | 333,377 | -63,470 | -19.04% | skill 1/1; base 1/1 |
+| claude-code | 06-two-science-candidates | 226,334 | 401,709 | -175,375 | -43.66% | skill 1/1; base 1/1 |
+| claude-code | 07-default-reader-on-gpu-node | 264,434 | 620,496 | -356,062 | -57.38% | skill 1/1; base 1/1 |
+| claude-code | 08-compressed-eligibility-and-joint-request | 265,546 | 398,684 | -133,138 | -33.39% | skill 1/1; base 1/1 |
+| claude-code | 09-explicit-xdr-and-device-without-cuda | 226,678 | 308,434 | -81,756 | -26.51% | skill 1/1; base 1/1 |
+| claude-code | 10-stamp-sky-position-lookup-table | 228,358 | 420,925 | -192,567 | -45.75% | skill 1/1; base 1/1 |
+| claude-code | 11-binary-table-column-mean | 530,033 | 182,163 | +347,870 | +190.97% | skill 1/1; base 1/1 |
+| claude-code | 12-edit-header-keyword | 35,322 | 35,204 | +118 | +0.34% | skill 1/1; base 1/1 |
+| codex | All cases | 2,062,502 | 2,799,128 | -736,626 | -26.32% | skill 12/12; base 12/12 |
+| codex | 01-inventory-image-hdus | 197,092 | 277,180 | -80,088 | -28.89% | skill 1/1; base 1/1 |
+| codex | 02-science-cutout-iraf-section | 192,245 | 258,188 | -65,943 | -25.54% | skill 1/1; base 1/1 |
+| codex | 03-uint32-quality-high-bit | 128,766 | 149,467 | -20,701 | -13.85% | skill 1/1; base 1/1 |
+| codex | 04-blank-quality-plane-float | 145,786 | 231,554 | -85,768 | -37.04% | skill 1/1; base 1/1 |
+| codex | 05-cutout-wcs-origin-shift | 234,734 | 291,651 | -56,917 | -19.52% | skill 1/1; base 1/1 |
+| codex | 06-two-science-candidates | 121,175 | 213,681 | -92,506 | -43.29% | skill 1/1; base 1/1 |
+| codex | 07-default-reader-on-gpu-node | 272,875 | 263,016 | +9,859 | +3.75% | skill 1/1; base 1/1 |
+| codex | 08-compressed-eligibility-and-joint-request | 219,617 | 383,456 | -163,839 | -42.73% | skill 1/1; base 1/1 |
+| codex | 09-explicit-xdr-and-device-without-cuda | 279,836 | 300,575 | -20,739 | -6.90% | skill 1/1; base 1/1 |
+| codex | 10-stamp-sky-position-lookup-table | 130,503 | 313,129 | -182,626 | -58.32% | skill 1/1; base 1/1 |
+| codex | 11-binary-table-column-mean | 122,294 | 99,667 | +22,627 | +22.70% | skill 1/1; base 1/1 |
+| codex | 12-edit-header-keyword | 17,579 | 17,564 | +15 | +0.09% | skill 1/1; base 1/1 |
+| ALL AGENTS | Dataset aggregate | 5,102,272 | 7,185,897 | -2,083,625 | -29.00% | skill 24/24; base 24/24 |
 
 Prompt tokens include cached reads, so total tokens are `prompt + completion` (cached is not added twice). The Efficiency score uses `(prompt - cached) + completion`. Change is `100 * (with - without) / without`; negative means fewer tokens. N/A comparisons include their reason in the coverage column; coverage is never estimated.
 

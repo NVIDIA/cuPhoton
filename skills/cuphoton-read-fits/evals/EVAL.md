@@ -489,8 +489,7 @@ None found. Every documented behavior that can run on CPU matched cuPhoton
 0.2.2: original HDU numbers in the inventory, (y, x) stop-exclusive sections
 that must fit every plane, uint32 preserved for BZERO-scaled masks, a single
 reader decision per request, the listed Astropy fallback causes, and
-`device=True` requiring CUDA even when Astropy decodes. Two points the skill
-does not state, recorded here because cases rely on them: `read_fits_images`
-defaults to `reader="astropy"` (then `fallback_reason` is `None`), and under
-`auto` an input-side reason is recorded in preference to the missing-GPU
-reason.
+`device=True` requiring CUDA even when Astropy decodes, and the default
+`reader="astropy"` (then `fallback_reason` is `None`). One point the skill
+does not state, recorded here because cases rely on it: under `auto` an
+input-side reason is recorded in preference to the missing-GPU reason.
