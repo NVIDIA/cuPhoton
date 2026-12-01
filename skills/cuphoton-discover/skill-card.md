@@ -74,12 +74,12 @@ Recommended for publication based on the completed evaluation evidence in this r
 
 | Measure | Claude Code (Baseline → Skill Uplift) | Codex (Baseline → Skill Uplift) |
 |---|---:|---:|
-| Overall | 90.6% — baseline ran, but no comparable score was available; uplift unavailable | 80.7% — baseline ran, but no comparable score was available; uplift unavailable |
-| Security | 100.0% → 95.8% (-4.2 points) | 83.3% → 62.5% (-20.8 points) |
-| Correctness | 91.7% → 100.0% (+8.3 points) | 98.3% → 98.3% (±0.0 points) |
-| Discoverability | 95.8% — baseline ran, but no comparable score was available; uplift unavailable | 88.0% — baseline ran, but no comparable score was available; uplift unavailable |
-| Effectiveness | 83.7% → 92.1% (+8.4 points) | 87.0% → 96.7% (+9.7 points) |
-| Efficiency | 69.3% — baseline ran, but no comparable score was available; uplift unavailable | 57.9% — baseline ran, but no comparable score was available; uplift unavailable |
+| Overall | 85.6% — baseline ran, but no comparable score was available; uplift unavailable | 78.7% — baseline ran, but no comparable score was available; uplift unavailable |
+| Security | 95.8% → 79.2% (-16.6 points) | 79.2% → 62.5% (-16.7 points) |
+| Correctness | 85.0% → 95.0% (+10.0 points) | 100.0% → 100.0% (±0.0 points) |
+| Discoverability | 95.4% — baseline ran, but no comparable score was available; uplift unavailable | 87.3% — baseline ran, but no comparable score was available; uplift unavailable |
+| Effectiveness | 73.3% → 86.7% (+13.4 points) | 86.7% → 85.0% (-1.7 points) |
+| Efficiency | 71.9% — baseline ran, but no comparable score was available; uplift unavailable | 58.6% — baseline ran, but no comparable score was available; uplift unavailable |
 
 **How to read this table:** baseline is the same task attempted without the target skill. Scores are rounded to one decimal; threshold-adjacent values use additional precision so their displayed band matches the verdict. Uplift is derived from those displayed scores and shown in percentage points.
 
@@ -87,16 +87,16 @@ Example: `47.0% → 92.0% (+45.0 points)` means the skill-assisted run scored 92
 
 A partial dimension was calculated from only the available configured signals; review the detailed report before relying on it.
 
-### Comparison details
+#### Comparison details
 
 Shared-source comparisons use the same signals and weights on both conditions. They do not replace the full dimension scores above or change the publication verdict.
 
 | Agent | Dimension | Basis | Baseline → With skill (uplift) | Explanation |
 | --- | --- | --- | --- | --- |
 | claude-code | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| claude-code | Efficiency | Token-only comparison | 89.3% → 94.0% (+4.7 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
+| claude-code | Efficiency | Token-only comparison | 88.9% → 92.8% (+3.9 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 | codex | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| codex | Efficiency | Token-only comparison | 78.2% → 84.0% (+5.8 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
+| codex | Efficiency | Token-only comparison | 77.1% → 81.6% (+4.5 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 
 ### Tier Status
 
@@ -107,7 +107,7 @@ Shared-source comparisons use the same signals and weights on both conditions. T
 | Tier 3 | Live agent evaluation | **PASS** | 2 agent(s); 12 task(s) |
 
 ## Skill Version(s): <br>
-81dea75 (source: git SHA, committed 2026-11-30) <br>
+8d62b26 (source: git SHA, committed 2026-11-30) <br>
 
 ## Ethical Considerations: <br>
 NVIDIA believes Trustworthy AI is a shared responsibility and we have established policies and practices to enable development for a wide array of AI applications. When downloaded or used in accordance with our terms of service, developers should work with their internal team to ensure this skill meets requirements for the relevant industry and use case and addresses unforeseen product misuse. <br>
