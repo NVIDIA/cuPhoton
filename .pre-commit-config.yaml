@@ -9,6 +9,10 @@ ci:
 
 default_install_hook_types: [pre-commit]
 
+# NVSkills CI writes these files into each skill and signs them. Any edit,
+# even a trailing newline, breaks the signature, so no hook may touch them.
+exclude: ^skills/[^/]+/(BENCHMARK\.md|skill-card\.md|skill\.oms\.sig)$
+
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.15.20
