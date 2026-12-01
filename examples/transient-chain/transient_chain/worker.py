@@ -222,6 +222,9 @@ class ChainWorker:
             target = self.adapter.load_target(sel, self.io)
         ny, nx = target.shape
         vimg = target.image
+        # reject a window that does not fit before the template is built
+        w = int(a_cfg["xcorr_window_px"])
+        win = ops.central_window((ny, nx), w)
         diag["read"] = {
             "shape": [ny, nx],
             "image_dtype": str(vimg.dtype),
@@ -244,9 +247,6 @@ class ChainWorker:
             # the survey's template variance, reprojected with the image on
             # the device (None when the survey has none)
             tvar = provider.variance()
-        w = int(a_cfg["xcorr_window_px"])
-        y0, x0 = ny // 2 - w // 2, nx // 2 - w // 2
-        win = (slice(y0, y0 + w), slice(x0, x0 + w))
         diag["read"]["receipts"] = list(self.io.receipts)
         diag["align"] = {
             "footprint_fraction": float(cp.isfinite(timg).mean()),

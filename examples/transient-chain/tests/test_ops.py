@@ -130,6 +130,31 @@ def test_affine_and_xcorr():
     assert (round(dx), round(dy)) == (-5, 3)
 
 
+def test_central_window_is_centered_or_rejected():
+    rows, cols = ops.central_window((256, 300), 128)
+    assert (rows.start, rows.stop) == (64, 192)
+    assert (cols.start, cols.stop) == (86, 214)
+    assert ops.central_window((16, 16), 16) == (slice(0, 16), slice(0, 16))
+    full_rows, _ = ops.central_window((256, 300), 256)
+    assert (full_rows.start, full_rows.stop) == (0, 256)
+    image = np.arange(96 * 128).reshape(96, 128)
+    assert image[ops.central_window(image.shape, 96)].shape == (96, 96)
+    with pytest.raises(
+        ValueError, match="256 x 300 target image.*at most 256"
+    ):
+        ops.central_window((256, 300), 512)
+    with pytest.raises(ValueError, match="at most 256"):
+        ops.central_window((300, 256), 257)
+
+
+@pytest.mark.parametrize("shape", [(15, 32), (32, 15)])
+def test_central_window_rejects_target_below_minimum(shape):
+    with pytest.raises(
+        ValueError, match="each side must be at least 16 pixels"
+    ):
+        ops.central_window(shape, 16)
+
+
 def test_stamps_and_noise_factor():
     rng = np.random.default_rng(2)
     search = rng.normal(10, 5, (200, 200))
