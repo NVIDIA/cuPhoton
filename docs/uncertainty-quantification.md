@@ -513,28 +513,45 @@ detections, refer to
 ### Reference catalog
 
 `compare_catalogs.py` matches the chain's candidates to a reference catalog
-within 1.5 pixels and summarizes the agreement for each detector-exposure.
+by pixel position. The default match radius is 1.5 pixels.
 
 ```bash
 python examples/transient-chain/compare_catalogs.py --ours out/catalog.parquet \
     --reference reference.csv --out report.json
 ```
 
-The report has one entry per detector-exposure. It gives the match counts
-and fractions and the number of matches with identical positions. It gives
-the largest relative difference of `peak_abs_sigma` and `pixel_count` over
-all matches, and of each dipole-fit parameter and `chi_square` over the
-matches that converged. When the reference has a `score_mean` column, it adds
-the median absolute difference from the chain's `probability`. The report
-holds no flux, no error column and no per-candidate difference. It does not
-test the error bars.
+Each detector-exposure in either catalog gets one report entry with the row
+counts, the match count and a matched fraction for each nonempty side.
+When both sides have rows, the entry also counts matches with identical
+pixel positions and includes the following summaries where the columns allow.
 
-To test the error bars against a reference that carries its own errors,
-match the two catalogs by detector-exposure and pixel position. Then divide
-each difference by the quadrature sum of both catalogs' errors. For correct
-and independent error bars the ratios scatter with unit width. A reference
-measured on the same exposure shares its pixel noise. Its ratios scatter by
-less than 1 even for correct error bars.
+- For each of `peak_abs_sigma` and `pixel_count` present in both catalogs,
+  the report gives the largest relative difference over all matches.
+- If the chain has a `converged` column and the reference has all eight
+  dipole-fit parameters, the report counts converged matches and gives the
+  largest relative difference for each fit parameter common to both catalogs,
+  and for `chi_square` if both have it. The chain's fit must have converged,
+  as must the reference fit when it has a convergence flag.
+- If the chain has `probability` and the reference has `score_mean`, the
+  report gives the median absolute difference between those scores.
+
+The report omits summaries whose input columns are missing. An included
+difference is `null` if there are no matches to summarize. For fit
+differences, this also happens when none of the matches converged. The
+report contains no individual residuals, flux measurements or error bars.
+
+To test the error bars, match rows in the original catalogs by detector-exposure
+and pixel position using the same radius. For each pair, subtract the reference
+measurement from the chain measurement of the same quantity. For a fitted
+position, first put both measurements in the same pixel frame. In a chain
+catalog, for example, the fitted source x position is the candidate pixel
+`x` plus its fitted offset `source_x`.
+
+Divide each signed difference by the quadrature sum of the two reported
+standard errors. If the measurement errors are independent and the error
+bars are correct, these ratios should have a standard deviation near one.
+Using the same exposure or template can correlate the errors. Positive
+covariance narrows the ratios and negative covariance widens them.
 
 ### Coverage on injected sources
 
