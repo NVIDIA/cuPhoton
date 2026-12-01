@@ -12,6 +12,7 @@
 #include <nvtx3/nvToolsExt.h>
 #include <dlfcn.h>
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -44,7 +45,14 @@ struct Channel {
     u64 reciprocal, prefixLo, prefixHi;
 };
 
+struct Encoding {
+    int m, planes, first, left, right;
+    u64 reciprocal;
+};
+
 struct Config {
+    std::vector<Encoding> encodings;
+    int totalPlanes = 0;
     std::vector<Channel> channels;
     std::vector<unsigned char> lut;
     int maxPlanes = 0;
@@ -99,6 +107,14 @@ Config makeConfig(bool fp4) {
         };
         ch.left = append(src.digits);
         ch.right = src.right_digits ? append(src.right_digits) : ch.left;
+        cfg.encodings.push_back(
+            {ch.m,
+                ch.planes,
+                cfg.totalPlanes,
+                ch.left,
+                ch.right,
+                ch.reciprocal});
+        cfg.totalPlanes += ch.planes;
         cfg.channels.push_back(ch);
         cfg.maxPlanes = std::max(cfg.maxPlanes, ch.planes);
         if (cfg.product > ((u128(1) << 127) - 1) / ch.m) {
@@ -449,22 +465,346 @@ void project(
     CHECK_API(cudaFreeAsync(memory, stream));
 }
 
+// A CTA holds one 15 x 15 patch in registers through its maximum reduction
+// and packs all residue planes before advancing to another selected pixel.
+// Basis rows use the same arithmetic and the left-hand tables.
+template <bool fp4, bool basis>
+__global__ void gatherPack(
+    const double* values,
+    int imageWidth,
+    const int* selected,
+    int realRows,
+    int paddedRows,
+    const Encoding* encodings,
+    int channelCount,
+    const unsigned char* lut,
+    int* exponents,
+    unsigned char* packed) {
+    constexpr int width = fp4 ? kPadded / 2 : kPadded;
+    constexpr int warps = width / 32;
+    __shared__ double maxima[warps];
+    __shared__ int exponent;
+    int row = blockIdx.x, thread = threadIdx.x, lane = thread % 32;
+    int center = (!basis && row < realRows) ? selected[row] : 0;
+    double valuesHere[fp4 ? 2 : 1];
+    double maximum = 0;
+#pragma unroll
+    for (int part = 0; part < (fp4 ? 2 : 1); ++part) {
+        int k = fp4 ? thread * 2 + part : thread;
+        double v = 0.0;
+        if (row < realRows && k < kActual) {
+            if constexpr (basis) {
+                v = values[row * kActual + k];
+            } else {
+                v = values[center + (k / 15 - 7) * imageWidth + (k % 15 - 7)];
+            }
+        }
+        valuesHere[part] = v;
+        maximum = fmax(maximum, fabs(v));
+    }
+    for (int s = 16; s; s /= 2) {
+        maximum = fmax(maximum, __shfl_down_sync(0xffffffff, maximum, s));
+    }
+    if (lane == 0) {
+        maxima[thread / 32] = maximum;
+    }
+    __syncthreads();
+    if (thread < 32) {
+        maximum = lane < warps ? maxima[lane] : 0;
+        for (int s = 16; s; s /= 2) {
+            maximum = fmax(maximum, __shfl_down_sync(0xffffffff, maximum, s));
+        }
+        if (lane == 0) {
+            exponent = maximum == 0 ? 0 : 52 - ilogb(maximum);
+            exponents[row] = exponent;
+        }
+    }
+    __syncthreads();
+    long long q[fp4 ? 2 : 1];
+#pragma unroll
+    for (int part = 0; part < (fp4 ? 2 : 1); ++part) {
+        q[part] = __double2ll_rz(scalbn(valuesHere[part], exponent));
+    }
+    for (int j = 0; j < channelCount; ++j) {
+        const auto ch = encodings[j];
+        auto* table = lut + (basis ? ch.left : ch.right);
+        unsigned res[fp4 ? 2 : 1];
+#pragma unroll
+        for (int part = 0; part < (fp4 ? 2 : 1); ++part) {
+            u64 magnitude = u64(q[part] < 0 ? -q[part] : q[part]);
+            unsigned rem = unsigned(
+                magnitude - __umul64hi(magnitude, ch.reciprocal) * ch.m);
+            if (rem >= unsigned(ch.m)) {
+                rem -= ch.m;
+            }
+            res[part] = q[part] < 0 && rem ? ch.m - rem : rem;
+        }
+        auto* leftDigit = table + res[0] * ch.planes;
+        const unsigned char* rightDigit = nullptr;
+        if constexpr (fp4) {
+            rightDigit = table + res[1] * ch.planes;
+        }
+        auto* out = packed
+            + (static_cast<size_t>(ch.first) * paddedRows + row) * width
+            + thread;
+        for (int p = 0; p < ch.planes; ++p) {
+            unsigned char byte = leftDigit[p];
+            if constexpr (fp4) {
+                byte |= rightDigit[p] << 4;
+            }
+            out[static_cast<size_t>(p) * paddedRows * width] = byte;
+        }
+    }
+}
+
+#ifndef CUPHOTON_XPOIS_GATHER_TILE_ROWS
+#define CUPHOTON_XPOIS_GATHER_TILE_ROWS 16384
+#endif
+constexpr int gatherTileRows = CUPHOTON_XPOIS_GATHER_TILE_ROWS;
+static_assert(
+    gatherTileRows >= 16 && gatherTileRows <= 65536 && gatherTileRows % 16 == 0,
+    "Tile size must be a multiple of 16 in [16,65536]");
+struct GatherState {
+    bool fp4;
+    int maxRows;
+    cudaStream_t stream;
+    const Config& cfg;
+    unsigned char *memory, *left, *right, *lut, *unity;
+    Encoding* encodings;
+    int* exponents;
+    float* dots;
+    u128* crt;
+
+    GatherState(bool useFp4, int rows, cudaStream_t stream, const Config& cfg)
+        : fp4(useFp4),
+          maxRows(rows),
+          stream(stream),
+          cfg(cfg) {
+        int n = (std::min(rows, gatherTileRows) + 15) / 16 * 16;
+        int width = fp4 ? kPadded / 2 : kPadded;
+        Arena arena;
+        auto l = arena.reserve(size_t(cfg.totalPlanes) * mPadded * width);
+        auto r = arena.reserve(size_t(cfg.totalPlanes) * n * width);
+        auto exps = arena.reserve((mPadded + n) * sizeof(int));
+        auto channels = arena.reserve(cfg.encodings.size() * sizeof(Encoding));
+        auto lutOff = arena.reserve(cfg.lut.size());
+        size_t unityBytes = (n + 127u) / 128 * 128 * (kPadded / 16);
+        auto scale = arena.reserve(fp4 ? unityBytes : 0);
+        auto dotsOff =
+            arena.reserve(size_t(n) * mPadded * sizeof(float) * cfg.maxPlanes);
+        auto crtOff = arena.reserve(size_t(n) * mActual * sizeof(u128));
+        CHECK_API(cudaMallocAsync(&memory, arena.bytes, stream));
+        left = memory + l;
+        right = memory + r;
+        exponents = reinterpret_cast<int*>(memory + exps);
+        encodings = reinterpret_cast<Encoding*>(memory + channels);
+        lut = memory + lutOff;
+        unity = memory + scale;
+        dots = reinterpret_cast<float*>(memory + dotsOff);
+        crt = reinterpret_cast<u128*>(memory + crtOff);
+        CHECK_API(cudaMemcpyAsync(
+            encodings,
+            cfg.encodings.data(),
+            cfg.encodings.size() * sizeof(Encoding),
+            cudaMemcpyHostToDevice,
+            stream));
+        CHECK_API(cudaMemcpyAsync(
+            lut,
+            cfg.lut.data(),
+            cfg.lut.size(),
+            cudaMemcpyHostToDevice,
+            stream));
+        if (fp4) {
+            CHECK_API(cudaMemsetAsync(unity, 0x38, unityBytes, stream));
+        }
+    }
+    ~GatherState() {
+        CHECK_API(cudaFreeAsync(memory, stream));
+    }
+};
+
+template <bool fp4>
+GatherState* beginGather(
+    int maxRows, const double* reversed, cudaStream_t stream) {
+    constexpr int width = fp4 ? kPadded / 2 : kPadded;
+    static const Config cfg = makeConfig(fp4);
+    auto* state = new GatherState(fp4, maxRows, stream, cfg);
+    gatherPack<fp4, true><<<mPadded, width, 0, stream>>>(
+        reversed,
+        0,
+        nullptr,
+        mActual,
+        mPadded,
+        state->encodings,
+        int(cfg.encodings.size()),
+        state->lut,
+        state->exponents,
+        state->left);
+    CHECK_API(cudaPeekAtLastError());
+    return state;
+}
+
+template <bool fp4>
+void projectGather(
+    GatherState& state,
+    int n,
+    const double* reference,
+    int imageWidth,
+    const int* selected,
+    double* output) {
+    constexpr int width = fp4 ? kPadded / 2 : kPadded;
+    auto& cfg = state.cfg;
+    int device;
+    CHECK_API(cudaGetDevice(&device));
+    static thread_local std::map<int, LtContext> contexts;
+    auto& ctx = contexts[device];
+    const float one = 1.0f, zero = 0.0f;
+    for (int start = 0; start < n; start += gatherTileRows) {
+        int tile = std::min(gatherTileRows, n - start);
+        int np = (tile + 15) / 16 * 16;
+        gatherPack<fp4, false><<<np, width, 0, state.stream>>>(
+            reference,
+            imageWidth,
+            selected + start,
+            tile,
+            np,
+            state.encodings,
+            int(cfg.encodings.size()),
+            state.lut,
+            state.exponents + mPadded,
+            state.right);
+        auto& plan = ctx.get(fp4, np, state.unity);
+        if constexpr (fp4) {
+            for (auto attr : {CUBLASLT_MATMUL_DESC_A_SCALE_POINTER,
+                     CUBLASLT_MATMUL_DESC_B_SCALE_POINTER}) {
+                CHECK_API(cublasLtMatmulDescSetAttribute(
+                    plan.desc, attr, &state.unity, sizeof(state.unity)));
+            }
+        }
+        for (size_t j = 0; j < cfg.channels.size(); ++j) {
+            const auto ch = cfg.channels[j];
+            const int first = cfg.encodings[j].first;
+            for (int i = 0; i < ch.planes; ++i) {
+                auto* left = state.left + size_t(first + i) * mPadded * width;
+                auto* right = state.right + size_t(first + i) * np * width;
+                auto* dots = state.dots + size_t(i) * np * mPadded;
+                CHECK_API(cublasLtMatmul(
+                    ctx.handle,
+                    plan.desc,
+                    &one,
+                    left,
+                    plan.a,
+                    right,
+                    plan.b,
+                    &zero,
+                    dots,
+                    plan.d,
+                    dots,
+                    plan.d,
+                    &plan.algo,
+                    nullptr,
+                    0,
+                    state.stream));
+            }
+            reconstructChannel<fp4>
+                <<<(tile * mActual + 255) / 256, 256, 0, state.stream>>>(
+                    state.dots,
+                    tile,
+                    np,
+                    ch,
+                    state.crt,
+                    state.exponents,
+                    output + size_t(start) * mActual,
+                    j == 0,
+                    j + 1 == cfg.channels.size(),
+                    u64(cfg.product),
+                    u64(cfg.product >> 64));
+        }
+    }
+    CHECK_API(cudaPeekAtLastError());
+}
+
 const char* mode() {
     const char* s = std::getenv("XPOIS_PROJECTION_MODE");
     return s ? s : "standalone";
 }
-unsigned long calls, others;
-unsigned long long rowCount;
+std::atomic<unsigned long> calls{}, others{}, basisPacks{}, gatherTiles{};
+std::atomic<unsigned long long> rowCount{};
 __attribute__((destructor)) void reportCalls() {
     std::fprintf(
         stderr,
-        "XPOIS_PROJECTION mode=%s calls=%lu rows=%llu other_gemm=%lu\n",
+        "XPOIS_PROJECTION mode=%s calls=%lu rows=%llu other_gemm=%lu basis_packs=%lu gather_tiles=%lu\n",
         mode(),
-        calls,
-        rowCount,
-        others);
+        calls.load(std::memory_order_relaxed),
+        rowCount.load(std::memory_order_relaxed),
+        others.load(std::memory_order_relaxed),
+        basisPacks.load(std::memory_order_relaxed),
+        gatherTiles.load(std::memory_order_relaxed));
 }
 }  // namespace
+
+extern "C" int xpois_gather_mode() {
+    if (std::strcmp(mode(), "fp4-gather") == 0) {
+        return 1;
+    }
+    if (std::strcmp(mode(), "fp8-gather") == 0) {
+        return 0;
+    }
+    return -1;
+}
+
+extern "C" void* xpois_gather_begin(
+    int fp4, int maxRows, const double* reversed, cudaStream_t stream) {
+    if ((fp4 != 0 && fp4 != 1) || maxRows < 1 || maxRows > 65536 || !reversed) {
+        return nullptr;
+    }
+    bool trace = std::getenv("XPOIS_MARK_PROJECTION") != nullptr;
+    if (trace) {
+        nvtxRangePushA("xpois_basis_pack");
+    }
+    GatherState* state = fp4 ? beginGather<true>(maxRows, reversed, stream)
+                             : beginGather<false>(maxRows, reversed, stream);
+    if (trace) {
+        nvtxRangePop();
+    }
+    basisPacks.fetch_add(1, std::memory_order_relaxed);
+    return state;
+}
+
+extern "C" int xpois_gather_project(
+    void* opaque,
+    int n,
+    const double* reference,
+    int width,
+    const int* selected,
+    double* output) {
+    auto* state = static_cast<GatherState*>(opaque);
+    if (!state || n < 1 || n > state->maxRows || !reference || width < 15
+        || !selected || !output) {
+        return 1;
+    }
+    bool trace = std::getenv("XPOIS_MARK_PROJECTION") != nullptr;
+    if (trace) {
+        nvtxRangePushA("xpois_projection");
+    }
+    if (state->fp4) {
+        projectGather<true>(*state, n, reference, width, selected, output);
+    } else {
+        projectGather<false>(*state, n, reference, width, selected, output);
+    }
+    if (trace) {
+        nvtxRangePop();
+    }
+    calls.fetch_add(1, std::memory_order_relaxed);
+    rowCount.fetch_add(n, std::memory_order_relaxed);
+    gatherTiles.fetch_add(
+        (n + gatherTileRows - 1) / gatherTileRows, std::memory_order_relaxed);
+    return 0;
+}
+
+extern "C" void xpois_gather_end(void* state) {
+    delete static_cast<GatherState*>(state);
+}
 
 extern "C" int xpois_paper_project(
     int fp4,
@@ -509,7 +849,7 @@ extern "C" cublasStatus_t cublasGemmEx(
         && tb == CUBLAS_OP_N && at == CUDA_R_64F && bt == CUDA_R_64F
         && ct == CUDA_R_64F && compute == CUBLAS_COMPUTE_64F;
     if (!projection) {
-        ++others;
+        others.fetch_add(1, std::memory_order_relaxed);
         using Func = cublasStatus_t (*)(
             cublasHandle_t,
             cublasOperation_t,
@@ -571,8 +911,8 @@ extern "C" cublasStatus_t cublasGemmEx(
     }
     cudaStream_t stream;
     CHECK_API(cublasGetStream(h, &stream));
-    ++calls;
-    rowCount += n;
+    calls.fetch_add(1, std::memory_order_relaxed);
+    rowCount.fetch_add(n, std::memory_order_relaxed);
     if (trace) {
         nvtxRangePushA("xpois_projection");
     }

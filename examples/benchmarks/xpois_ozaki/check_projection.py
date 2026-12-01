@@ -80,6 +80,49 @@ def samples():
     yield "ties_subnormal_cancellation", a, b
 
 
+def check_gather(lib, fp4, a, b, expected, repeat_tile):
+    # Put independent patches side-by-side in an image. The selection order
+    # is reversed to catch accidental assumptions about contiguous centers.
+    width = 15 * len(b)
+    image = b.reshape(-1, 15, 15).transpose(1, 0, 2).reshape(15, width)
+    image = cp.ascontiguousarray(cp.asarray(image))
+    order = np.arange(len(b) - 1, -1, -1, dtype=np.int32)
+    selections = [order[:1], order]
+    if repeat_tile:
+        # Exercise a partial tile and the largest native projection chunk.
+        selections.extend(np.resize(order, n) for n in (16387, 65536))
+    stream = cp.cuda.get_current_stream()
+    state = lib.xpois_gather_begin(
+        fp4, len(selections[-1]), a.data.ptr, stream.ptr
+    )
+    if not state:
+        raise RuntimeError("Gather did not create solve state")
+    matched = 0
+    try:
+        # Different lengths and orders share only the packed basis.
+        for selection in selections:
+            centers = cp.asarray(7 * width + 15 * selection + 7)
+            output = cp.full((len(selection), 9), cp.nan)
+            status = lib.xpois_gather_project(
+                state,
+                len(selection),
+                image.data.ptr,
+                width,
+                centers.data.ptr,
+                output.data.ptr,
+            )
+            if status:
+                raise RuntimeError(f"Gather projection returned {status}")
+            actual = output.get()
+            np.testing.assert_array_equal(
+                actual.view("u8"), expected[selection].view("u8")
+            )
+            matched += actual.size
+    finally:
+        lib.xpois_gather_end(state)
+    return matched
+
+
 def main():
     if not __debug__:
         raise RuntimeError("Run with assertions enabled for validation")
@@ -94,6 +137,13 @@ def main():
     fn = lib.xpois_paper_project
     fn.argtypes = [ct.c_int, ct.c_int] + [ct.c_void_p] * 4
     fn.restype = ct.c_int
+    ptr, integer = ct.c_void_p, ct.c_int
+    lib.xpois_gather_begin.argtypes = [integer, integer, ptr, ptr]
+    lib.xpois_gather_begin.restype = ptr
+    lib.xpois_gather_project.argtypes = [ptr, integer, ptr, integer, ptr, ptr]
+    lib.xpois_gather_project.restype = integer
+    lib.xpois_gather_end.argtypes = [ptr]
+    lib.xpois_gather_end.restype = None
     checks = []
     for label, a, b in samples():
         expected = reference(a, b)
@@ -131,6 +181,16 @@ def main():
                     case=label,
                     format="E2M1" if fp4 else "E4M3",
                     bitwise_matches=actual.size,
+                )
+            )
+            gathered = check_gather(
+                lib, fp4, da, b, expected, repeat_tile=(len(b) == 17)
+            )
+            checks.append(
+                dict(
+                    case=label,
+                    format="E2M1" if fp4 else "E4M3",
+                    gathered_bitwise_matches=gathered,
                 )
             )
     print(json.dumps(checks, indent=2))

@@ -17,6 +17,19 @@
 #include <map>
 #include <memory>
 
+// The optional benchmark library supplies these host entry points when it is
+// preloaded on ELF. The normal extension has no link dependency on it.
+#if defined(__ELF__)
+extern "C" {
+int xpois_gather_mode() __attribute__((weak));
+void* xpois_gather_begin(int, int, const double*, cudaStream_t)
+    __attribute__((weak));
+int xpois_gather_project(void*, int, const double*, int, const int*, double*)
+    __attribute__((weak));
+void xpois_gather_end(void*) __attribute__((weak));
+}
+#endif
+
 namespace cuphoton::imaging {
 namespace {
 
@@ -778,8 +791,39 @@ PyObject* solve_constant_kernel(PyObject*, PyObject* arguments) {
                 stream.stream>>>(
                 backgrounds.get(), height, width, degree, background_count);
             const int chunk_rows = std::min(row_count, fit_chunk_size);
-            auto& patches = workspace.patches.resize(
-                static_cast<std::size_t>(chunk_rows) * kernel_pixels);
+            using GatherProject =
+                int (*)(void*, int, const double*, int, const int*, double*);
+            GatherProject gather_project = nullptr;
+            void (*gather_end)(void*) = nullptr;
+            void* gather_state = nullptr;
+#if defined(__ELF__)
+            if (basis_count == 9 && kernel_height == 15 && kernel_width == 15
+                && xpois_gather_mode) {
+                const int format = xpois_gather_mode();
+                if (format >= 0) {
+                    if (!xpois_gather_begin || !xpois_gather_project
+                        || !xpois_gather_end) {
+                        throw std::runtime_error(
+                            "incomplete xPois packed projection library");
+                    }
+                    gather_project = xpois_gather_project;
+                    gather_end = xpois_gather_end;
+                    gather_state = xpois_gather_begin(
+                        format, chunk_rows, reversed.get(), stream.stream);
+                    if (!gather_state) {
+                        throw std::runtime_error(
+                            "xPois packed basis setup failed");
+                    }
+                }
+            }
+#endif
+            std::unique_ptr<void, decltype(gather_end)> gather(
+                gather_state, gather_end);
+            auto& patches = workspace.patches;
+            if (!gather) {
+                patches.resize(
+                    static_cast<std::size_t>(chunk_rows) * kernel_pixels);
+            }
             auto& projected = workspace.projected.resize(
                 static_cast<std::size_t>(chunk_rows) * basis_count);
             auto& design = workspace.design.resize(
@@ -799,31 +843,44 @@ PyObject* solve_constant_kernel(PyObject*, PyObject* arguments) {
                 stream.stream));
             for (int start = 0; start < row_count; start += fit_chunk_size) {
                 const int rows = std::min(fit_chunk_size, row_count - start);
-                gather_patches<<<
-                    blocks(static_cast<std::int64_t>(rows) * kernel_pixels),
-                    threads,
-                    0,
-                    stream.stream>>>(
-                    reference_clean.get(),
-                    selected.get() + start,
-                    patches.get(),
-                    rows,
-                    width,
-                    kernel_height,
-                    kernel_width);
-                gemm(
-                    libraries.blas,
-                    CUBLAS_OP_T,
-                    CUBLAS_OP_N,
-                    basis_count,
-                    rows,
-                    kernel_pixels,
-                    reversed.get(),
-                    kernel_pixels,
-                    patches.get(),
-                    kernel_pixels,
-                    projected.get(),
-                    basis_count);
+                if (gather) {
+                    if (gather_project(
+                            gather.get(),
+                            rows,
+                            reference_clean.get(),
+                            width,
+                            selected.get() + start,
+                            projected.get())) {
+                        throw std::runtime_error(
+                            "xPois packed projection failed");
+                    }
+                } else {
+                    gather_patches<<<
+                        blocks(static_cast<std::int64_t>(rows) * kernel_pixels),
+                        threads,
+                        0,
+                        stream.stream>>>(
+                        reference_clean.get(),
+                        selected.get() + start,
+                        patches.get(),
+                        rows,
+                        width,
+                        kernel_height,
+                        kernel_width);
+                    gemm(
+                        libraries.blas,
+                        CUBLAS_OP_T,
+                        CUBLAS_OP_N,
+                        basis_count,
+                        rows,
+                        kernel_pixels,
+                        reversed.get(),
+                        kernel_pixels,
+                        patches.get(),
+                        kernel_pixels,
+                        projected.get(),
+                        basis_count);
+                }
                 weighted_design<<<blocks(rows), threads, 0, stream.stream>>>(
                     projected.get(),
                     backgrounds.get(),
@@ -867,6 +924,7 @@ PyObject* solve_constant_kernel(PyObject*, PyObject* arguments) {
                 accumulate<<<blocks(columns), threads, 0, stream.stream>>>(
                     coefficients.data<double>(), partial_rhs.get(), columns);
             }
+            gather.reset();
             auto& matrix = workspace.matrix.resize(gram.count);
             auto& singular_values = workspace.singular_values.resize(columns);
             auto& info = workspace.info.resize(1);
