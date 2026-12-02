@@ -379,3 +379,62 @@ def test_native_separable_reference_snapshot(
             projection="separable",
             **options,
         )
+
+
+def test_dense_prepared_matches_fresh_with_masked_chunk_tail(
+    native_cupy, monkeypatch
+):
+    cp = native_cupy
+    rng = np.random.default_rng(31)
+    reference = rng.normal(size=(277, 283))
+    reference[45, 63] = np.nan
+    target = rng.normal(size=reference.shape)
+    variance = rng.uniform(1.0, 2.0, reference.shape)
+    fit_mask = rng.random(reference.shape) > 0.02
+    components = [
+        GaussianBasisComponent(1.5, 2),
+        GaussianBasisComponent(3, 1),
+    ]
+    kw = dict(
+        kernel_shape=(9, 13), flux_conserve=True, flux_reference_index=2
+    )
+    source = cp.asarray(reference)
+    with _forbid_cupy_compilation(monkeypatch):
+        prepared = prepare_constant_kernel_reference(
+            source, components, projection="dense", **kw
+        )
+    source.fill(0)
+    for i in range(2):
+        options = dict(
+            variance=variance * (i + 1),
+            fit_mask=np.roll(fit_mask, i, axis=0),
+            background_degree=i,
+            backend="native",
+            **kw,
+        )
+        baseline = solve_constant_kernel(
+            reference, target + i, components, **options
+        )
+        result = solve_constant_kernel(
+            prepared, target + i, components, **options
+        )
+        assert baseline.fit_pixel_count == result.fit_pixel_count > 65536
+        assert baseline.dof == result.dof
+        assert baseline.basis_terms == result.basis_terms
+        np.testing.assert_array_equal(baseline.fit_mask, result.fit_mask)
+        for name in (
+            "kernel",
+            "kernel_coefficients",
+            "basis_kernels",
+            "background",
+            "background_coefficients",
+            "matched",
+            "residual",
+        ):
+            np.testing.assert_allclose(
+                getattr(result, name),
+                getattr(baseline, name),
+                rtol=5e-12,
+                atol=5e-12,
+            )
+        assert baseline.chi2 == pytest.approx(result.chi2, rel=1e-12)

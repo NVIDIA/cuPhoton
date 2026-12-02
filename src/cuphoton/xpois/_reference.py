@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
@@ -85,6 +85,7 @@ def prepare_constant_kernel_reference(
     flux_conserve: bool = False,
     flux_reference_index: int = 0,
     tile_width: int = 128,
+    projection: Literal["separable", "dense"] = "separable",
 ) -> PreparedConstantKernelReference:
     """Snapshot a 2D reference and project all basis terms on the active GPU.
 
@@ -92,11 +93,15 @@ def prepare_constant_kernel_reference(
     solver with the same basis arguments and ``backend="native"``. Each
     exposure supplies its own target, variance, fit mask and background.
     Mutations of the original reference after this call do not affect fits.
+    Select ``projection="dense"`` to prepare planes with the native patch
+    gather and FP64 GEMM. The default uses separable FP64 line filters.
     """
     import cupy as cp
 
     from .ois import _build_raw_basis_kernels, build_gaussian_polynomial_basis
 
+    if projection not in ("dense", "separable"):
+        raise ValueError("projection must be dense or separable")
     if tile_width not in (32, 64, 128, 256):
         raise ValueError("tile_width must be 32, 64, 128 or 256")
     families = tuple(components)
@@ -124,30 +129,38 @@ def prepare_constant_kernel_reference(
     # may alias their inputs even after conversion to a contiguous array.
     if isinstance(reference, cp.ndarray):
         reference_array = reference_array.copy()
-    x, y, mapping = _projection_filters(kernel_shape, terms)
-    sums = None
-    if flux_conserve:
-        raw, _ = _build_raw_basis_kernels(kernel_shape, families)
-        order = [
-            flux_reference_index,
-            *(i for i in range(len(raw)) if i != flux_reference_index),
-        ]
-        sums = asarray(raw.sum(axis=(1, 2))[order])
     shape = reference_array.shape
     planes = cp.empty((len(terms), *shape), dtype=cp.float64)
-    scratch = cp.empty((len(x), *shape), dtype=cp.float64)
     device_basis = asarray(basis)
-    extension().project_constant_reference(
-        reference_array,
-        asarray(x),
-        asarray(y),
-        asarray(mapping),
-        sums,
-        scratch,
-        planes,
-        tile_width,
-        cp.cuda.get_current_stream().ptr,
-    )
+    if projection == "dense":
+        extension().project_dense_reference(
+            reference_array,
+            device_basis,
+            planes,
+            cp.cuda.get_current_stream().ptr,
+        )
+    else:
+        x, y, mapping = _projection_filters(kernel_shape, terms)
+        sums = None
+        if flux_conserve:
+            raw, _ = _build_raw_basis_kernels(kernel_shape, families)
+            order = [
+                flux_reference_index,
+                *(i for i in range(len(raw)) if i != flux_reference_index),
+            ]
+            sums = asarray(raw.sum(axis=(1, 2))[order])
+        scratch = cp.empty((len(x), *shape), dtype=cp.float64)
+        extension().project_constant_reference(
+            reference_array,
+            asarray(x),
+            asarray(y),
+            asarray(mapping),
+            sums,
+            scratch,
+            planes,
+            tile_width,
+            cp.cuda.get_current_stream().ptr,
+        )
     return PreparedConstantKernelReference(
         families,
         (kernel_shape[0], kernel_shape[1]),

@@ -379,6 +379,7 @@ __global__ void background_basis(
         pow(x, static_cast<double>(deg_x)) * pow(y, static_cast<double>(deg_y));
 }
 
+template <bool CleanReference = false>
 __global__ void gather_patches(
     const double* reference,
     const int* selected,
@@ -394,9 +395,41 @@ __global__ void gather_patches(
     }
     const int center = selected[index / patch_pixels];
     const int offset = index % patch_pixels;
-    patches[index] = reference
+    const double value = reference
         [center + (offset / kernel_width - kernel_height / 2) * width
             + offset % kernel_width - kernel_width / 2];
+    patches[index] = CleanReference && !isfinite(value) ? 0.0 : value;
+}
+
+__global__ void interior_indices(
+    int* selected,
+    int first,
+    int rows,
+    int width,
+    int kernel_height,
+    int kernel_width) {
+    const int row = blockIdx.x * blockDim.x + threadIdx.x;
+    if (row < rows) {
+        const int interior_width = width - kernel_width + 1;
+        const int i = first + row;
+        selected[row] = (i / interior_width + kernel_height / 2) * width
+            + i % interior_width + kernel_width / 2;
+    }
+}
+
+__global__ void store_projected_planes(
+    const double* projected,
+    const int* selected,
+    double* planes,
+    int rows,
+    int count,
+    int pixels) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < rows * count) {
+        planes
+            [static_cast<std::int64_t>(i % count) * pixels
+                + selected[i / count]] = projected[i];
+    }
 }
 
 // Each plane is contiguous across x. Only interior pixels can be selected
@@ -605,6 +638,100 @@ void require_shape(const Array& array, const std::vector<std::int64_t>& shape) {
 }
 
 }  // namespace
+
+PyObject* project_dense_reference(PyObject*, PyObject* arguments) {
+    PyObject *ref_obj, *basis_obj, *out_obj;
+    unsigned long long stream_value;
+    if (!PyArg_ParseTuple(
+            arguments, "OOOK", &ref_obj, &basis_obj, &out_obj, &stream_value)) {
+        return nullptr;
+    }
+    try {
+        Array ref(ref_obj), basis(basis_obj), out(out_obj);
+        ref.require('f', 8, 2);
+        basis.require('f', 8, 3);
+        out.require('f', 8, 3, true);
+        const auto height = ref.shape[0], width = ref.shape[1];
+        const auto count = basis.shape[0], kh = basis.shape[1],
+                   kw = basis.shape[2];
+        if (ref.size > INT_MAX || basis.size > INT_MAX || count < 1 || kh < 3
+            || kw < 3 || !(kh % 2) || !(kw % 2) || kh > height || kw > width) {
+            throw std::invalid_argument(
+                "invalid dense reference projection dimensions");
+        }
+        require_shape(out, {count, height, width});
+        const auto interior = (height - kh + 1) * (width - kw + 1);
+        const auto capacity = std::min<std::int64_t>(fit_chunk_size, interior);
+        const auto area = kh * kw;
+        if (area * capacity > INT_MAX || capacity * count > INT_MAX) {
+            throw std::invalid_argument(
+                "dense reference projection chunk exceeds native limits");
+        }
+        {
+            Detached detached;
+            StreamGuard stream(stream_value);
+            for (auto* array : {&ref, &basis, &out}) {
+                array->wait(stream.stream);
+            }
+            int device;
+            check(cudaGetDevice(&device));
+            auto& libraries = workspace_for(device, stream.stream).libraries;
+            // All preparation-only buffers are released before returning.
+            // A long-lived reference retains neither gathered patches nor a
+            // contribution to a worker's high-water scratch capacity.
+            DeviceBuffer<int> selected(capacity);
+            DeviceBuffer<double> reversed(basis.size), patches(capacity * area),
+                projected(capacity * count);
+            reverse_basis<<<blocks(basis.size), threads, 0, stream.stream>>>(
+                basis.data<double>(), reversed.get(), count, area);
+            check(cudaMemsetAsync(
+                out.pointer, 0, out.size * sizeof(double), stream.stream));
+            for (std::int64_t first = 0; first < interior; first += capacity) {
+                const int rows =
+                    static_cast<int>(std::min(capacity, interior - first));
+                interior_indices<<<blocks(rows), threads, 0, stream.stream>>>(
+                    selected.get(), first, rows, width, kh, kw);
+                gather_patches<true>
+                    <<<blocks(rows * area), threads, 0, stream.stream>>>(
+                        ref.data<double>(),
+                        selected.get(),
+                        patches.get(),
+                        rows,
+                        width,
+                        kh,
+                        kw);
+                gemm(
+                    libraries.blas,
+                    CUBLAS_OP_T,
+                    CUBLAS_OP_N,
+                    count,
+                    rows,
+                    area,
+                    reversed.get(),
+                    area,
+                    patches.get(),
+                    area,
+                    projected.get(),
+                    count);
+                store_projected_planes<<<
+                    blocks(rows * count),
+                    threads,
+                    0,
+                    stream.stream>>>(
+                    projected.get(),
+                    selected.get(),
+                    out.data<double>(),
+                    rows,
+                    count,
+                    ref.size);
+            }
+            stream.finish();
+        }
+        Py_RETURN_NONE;
+    } catch (...) {
+        return translate_exception();
+    }
+}
 
 PyObject* project_constant_reference(PyObject*, PyObject* arguments) {
     PyObject *reference_obj, *x_obj, *y_obj, *map_obj, *sums_obj, *scratch_obj,
