@@ -276,8 +276,14 @@ def test_native_constant_kernel_rejects_length_one_axes(
     "kernel_shape,flux_conserve,reference_index",
     [((15, 15), False, 0), ((7, 11), True, 2)],
 )
+@pytest.mark.parametrize("device_input", [False, True])
 def test_native_separable_reference_snapshot(
-    native_cupy, monkeypatch, kernel_shape, flux_conserve, reference_index
+    native_cupy,
+    monkeypatch,
+    kernel_shape,
+    flux_conserve,
+    reference_index,
+    device_input,
 ):
     cp = native_cupy
     rng = np.random.default_rng(81)
@@ -292,17 +298,21 @@ def test_native_separable_reference_snapshot(
         flux_conserve=flux_conserve,
         flux_reference_index=reference_index,
     )
-    device_reference = cp.asarray(reference)
+    if device_input:
+        source = cp.empty(reference.shape, dtype=reference.dtype)
+        source.set(reference)
+    else:
+        source = reference.copy()
     with _forbid_cupy_compilation(monkeypatch):
         prepared = prepare_constant_kernel_reference(
-            device_reference, components, **options
+            source, components, **options
         )
     assert (
         prepared.nbytes
         == reference.nbytes * 10 + 9 * np.prod(kernel_shape) * 8
     )
-    # Overwrite the input allocation at the same device address.
-    device_reference.fill(31)
+    # Overwrite the input allocation in place.
+    source.fill(31)
     for index in range(2):
         variance = rng.uniform(1, 3, reference.shape)
         variance[12, 9] = np.inf
@@ -372,7 +382,7 @@ def test_native_separable_reference_snapshot(
         )
     with pytest.raises(ValueError, match="ill-conditioned|singular"):
         solve_constant_kernel_device(
-            device_reference,
+            source,
             target,
             components,
             backend="native",

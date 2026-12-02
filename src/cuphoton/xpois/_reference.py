@@ -120,7 +120,16 @@ def prepare_constant_kernel_reference(
         flux_conserve=flux_conserve,
         flux_reference_index=flux_reference_index,
     )
-    reference_array = asarray(reference, np.float64)
+    if isinstance(reference, cp.ndarray):
+        reference_array = asarray(reference, np.float64)
+        if reference_array is reference:
+            reference_array = _copy_native_array(reference_array)
+    else:
+        # CuPy can alias NumPy storage when unified memory is enabled. A
+        # prepared fit must keep its image consistent with the cached planes.
+        host = np.asarray(reference, dtype=np.float64, order="C")
+        reference_array = cp.empty(host.shape, dtype=np.float64)
+        reference_array.set(host)
     if reference_array.ndim != 2:
         raise ValueError("reference must be a 2D array")
     if 1 in kernel_shape:
@@ -134,10 +143,6 @@ def prepare_constant_kernel_reference(
         raise ValueError(
             "kernel_shape leaves no valid interior pixels to fit"
         )
-    # Host inputs already have a distinct device allocation. Device arrays
-    # may alias their inputs even after conversion to a contiguous array.
-    if isinstance(reference, cp.ndarray):
-        reference_array = _copy_native_array(reference_array)
     shape = reference_array.shape
     planes = cp.empty((len(terms), *shape), dtype=cp.float64)
     device_basis = asarray(basis)

@@ -14,6 +14,7 @@ from time import perf_counter
 
 import numpy as np
 
+from ._reference import PreparedConstantKernelReference
 from .ois import ConstantKernelFitResult, solve_constant_kernel_device
 
 
@@ -144,8 +145,8 @@ class ConstantKernelPipeline:
     its buffers. Slot-local pinned staging is bounded by depth. Each returned
     image owns NumPy storage and survives slot reuse and context exit.
 
-    The host reference is snapshotted at construction. Alternatively pass a
-    prepared reference via `prepared`; the context retains its device buffers.
+    The host reference is snapshotted at construction. A prepared reference
+    can be passed in its place. The context retains its device buffers.
     Call from the device on which the reference was prepared. One iterator
     per context can run at a time. Closing a partial iterator drains its work.
     """
@@ -169,6 +170,10 @@ class ConstantKernelPipeline:
         if projection not in ("dense", "separable"):
             raise ValueError("projection must be dense or separable")
         self.depth = depth
+        if prepared is None and isinstance(
+            reference, PreparedConstantKernelReference
+        ):
+            prepared = reference
         self.reference = (
             np.array(reference, dtype=np.float64, order="C", copy=True)
             if prepared is None

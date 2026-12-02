@@ -6,6 +6,11 @@
 
 from cuphoton import __version__
 
+from ._pipeline import (
+    ConstantKernelPipeline,
+    ExposureFitError,
+    ExposureResult,
+)
 from .correlation import (
     CorrelationFactorResult,
     EmpiricalCorrelationFactor,
@@ -68,9 +73,12 @@ __all__ = [
     "BasisTerm",
     "ConstantKernelFitResult",
     "ConstantKernelNoiseResult",
+    "ConstantKernelPipeline",
     "CorrelationFactorResult",
     "DeviceConstantKernelFitResult",
     "EmpiricalCorrelationFactor",
+    "ExposureFitError",
+    "ExposureResult",
     "GaussianBasisComponent",
     "KernelFitCovariance",
     "PreparedConstantKernelReference",

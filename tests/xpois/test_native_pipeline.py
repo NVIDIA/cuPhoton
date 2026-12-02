@@ -9,7 +9,11 @@ from importlib.util import find_spec
 import numpy as np
 import pytest
 
-from cuphoton.xpois._pipeline import ConstantKernelPipeline, ExposureFitError
+from cuphoton.xpois import (
+    ConstantKernelPipeline,
+    ExposureFitError,
+    prepare_constant_kernel_reference,
+)
 from cuphoton.xpois.ois import GaussianBasisComponent, solve_constant_kernel
 
 
@@ -48,6 +52,9 @@ def test_pipeline_snapshots_reused_inputs_and_drains_failure():
             np.copyto(shared, image)
             yield shared, variance, mask
 
+    prepared = prepare_constant_kernel_reference(
+        reference, components, **options
+    )
     with ConstantKernelPipeline(
         reference, components, depth=2, **options
     ) as pipe:
@@ -65,6 +72,18 @@ def test_pipeline_snapshots_reused_inputs_and_drains_failure():
         assert failure.value.index == 1
         assert isinstance(failure.value.__cause__, ValueError)
         assert len(list(pipe.solve(reuse_input()))) == len(images)
+    serial = solve_constant_kernel(
+        prepared,
+        images[0],
+        components,
+        backend="native",
+        variance=variance,
+        fit_mask=mask,
+        **options,
+    )
+    with ConstantKernelPipeline(prepared, components, **options) as pipe:
+        (reused,) = pipe.solve([(images[0], variance, mask)])
+    np.testing.assert_array_equal(reused.result.residual, serial.residual)
     for i, (row, serial) in enumerate(zip(actual, expected, strict=True)):
         assert (row.index, row.result.dof, row.result.chi2) == (
             i,
