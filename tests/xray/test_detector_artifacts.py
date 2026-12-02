@@ -1783,6 +1783,67 @@ def test_detector_artifacts_cli_forwards_fit_and_storage_controls(
     assert captured["fit_method"] == "iterative"
     assert captured["iterative_options"].max_iterations == 40
     assert captured["iterative_options"].amplitude_l2 == 0.02
+    assert captured["fit_threads"] == 1
+    assert captured["p2_solver"] == "serial-lstsq"
+
+
+def test_detector_artifacts_cli_forwards_grouped_p2(tmp_path, monkeypatch):
+    import cuphoton.xray.detector_artifacts as artifacts
+
+    captured = {}
+
+    def build(**kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(to_dict=lambda: {"complete": True})
+
+    monkeypatch.setattr(artifacts, "build_detector_artifacts_cupy", build)
+    assert (
+        main(
+            [
+                "detector-artifacts",
+                "--h5dir",
+                str(tmp_path),
+                "--fon",
+                "on.h5",
+                "--foff",
+                "off.h5",
+                "--output-dir",
+                str(tmp_path / "out"),
+                "--fit-threads",
+                "4",
+                "--p2-solver",
+                "grouped-pinv",
+                "--json",
+            ]
+        )
+        == 0
+    )
+    assert captured["fit_method"] == "linear-prediction"
+    assert captured["fit_threads"] == 4
+    assert captured["p2_solver"] == "grouped-pinv"
+
+
+@pytest.mark.parametrize(
+    "options, message",
+    [
+        ({"fit_threads": 0}, "fit_threads"),
+        ({"fit_threads": True}, "fit_threads"),
+        ({"fit_threads": 5}, "fit_threads"),
+        ({"p2_solver": "other"}, "p2_solver"),
+        ({"fit_threads": 4, "fit_method": "iterative"}, "CuPy LP"),
+        (
+            {"p2_solver": "grouped-pinv", "fit_backend": "structured-gpu"},
+            "CuPy LP",
+        ),
+    ],
+)
+def test_detector_unsupported_group_options_fail_before_input(
+    tmp_path, options, message
+):
+    with pytest.raises(ValueError, match=message):
+        _build_synthetic_detector_artifacts(
+            tmp_path, tmp_path / "out", **options
+        )
 
 
 def test_iterative_artifact_build_never_uses_lp_batch(tmp_path, monkeypatch):
