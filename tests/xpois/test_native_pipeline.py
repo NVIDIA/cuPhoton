@@ -71,7 +71,7 @@ def test_pipeline_snapshots_reused_inputs_and_drains_failure():
             serial.dof,
             serial.chi2,
         )
-        assert row.latency_ms > 0
+        assert row.delivery_latency_ms >= row.latency_ms > 0
         for field in (
             "matched",
             "residual",

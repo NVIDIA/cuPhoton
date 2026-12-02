@@ -19,11 +19,17 @@ from .ois import ConstantKernelFitResult, solve_constant_kernel_device
 
 @dataclass(frozen=True, slots=True)
 class ExposureResult:
-    """Complete host result and time from input staging to host completion."""
+    """Complete host result with service and ordered delivery latencies.
+
+    Both times start before staging the input. Service ends when all host
+    outputs are ready. Delivery includes waiting for earlier exposures and
+    any time the caller spends between requests for the next result.
+    """
 
     index: int
     result: ConstantKernelFitResult
     latency_ms: float
+    delivery_latency_ms: float
 
 
 class ExposureFitError(RuntimeError):
@@ -120,12 +126,13 @@ class _Slot:
                     flux_conserve=device_fit.flux_conserve,
                     backend=device_fit.backend,
                 )
-                return ExposureResult(
-                    index, result, (perf_counter() - start) * 1000
-                )
+                return index, result, start, perf_counter()
             except Exception as exc:
                 # A failed launch can leave earlier transfers in flight.
-                self.stream.synchronize()
+                try:
+                    self.stream.synchronize()
+                except Exception as drain_error:
+                    exc.add_note(f"stream cleanup also failed: {drain_error}")
                 raise ExposureFitError(index) from exc
 
 
@@ -207,26 +214,8 @@ class ConstantKernelPipeline:
         pending = deque()
         try:
             source = enumerate(exposures)
-            for slot in self.slots:
-                item = next(source, None)
-                if item is None:
-                    break
-                pending.append(
-                    (
-                        slot,
-                        slot.submit(
-                            *item,
-                            self.reference,
-                            self.components,
-                            self.options,
-                        ),
-                    )
-                )
-            while pending:
-                slot, future = pending.popleft()
-                yield future.result()
-                if not self.slots:
-                    raise RuntimeError("pipeline closed during iteration")
+
+            def admit(slot):
                 item = next(source, None)
                 if item is not None:
                     pending.append(
@@ -240,6 +229,22 @@ class ConstantKernelPipeline:
                             ),
                         )
                     )
+
+            for slot in self.slots:
+                admit(slot)
+            while pending:
+                slot, future = pending[0]
+                index, result, start, ready = future.result()
+                pending.popleft()
+                yield ExposureResult(
+                    index,
+                    result,
+                    (ready - start) * 1000,
+                    (perf_counter() - start) * 1000,
+                )
+                if not self.slots:
+                    raise RuntimeError("pipeline closed during iteration")
+                admit(slot)
         finally:
             wait([future for _, future in pending])
             self._active.release()
