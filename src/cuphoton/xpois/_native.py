@@ -15,6 +15,7 @@ from cuphoton.core._native_imaging import asarray, extension
 
 from ._reference import (
     PreparedConstantKernelReference,
+    _copy_native_array,
     prepare_constant_kernel_reference,
 )
 from .ois import (
@@ -142,7 +143,7 @@ def solve_constant_kernel_device(
         basis = asarray(basis_host)
     else:
         # A returned result owns mutable arrays. Never expose a cache buffer.
-        basis = prepared._basis.copy()
+        basis = _copy_native_array(prepared._basis)
         basis_terms = prepared._terms
     basis_count = basis.shape[0]
     coefficients = cp.empty(basis_count + background_count, dtype=cp.float64)

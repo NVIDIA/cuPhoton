@@ -46,6 +46,15 @@ class PreparedConstantKernelReference:
         )
 
 
+def _copy_native_array(value: Any) -> Any:
+    """Copy device storage on the active stream without compiling a kernel."""
+    import cupy as cp
+
+    copied = cp.empty(value.shape, dtype=value.dtype)
+    extension().copy_array(value, copied, cp.cuda.get_current_stream().ptr)
+    return copied
+
+
 def _projection_filters(
     kernel_shape: tuple[int, int],
     terms: Sequence[BasisTerm],
@@ -128,7 +137,7 @@ def prepare_constant_kernel_reference(
     # Host inputs already have a distinct device allocation. Device arrays
     # may alias their inputs even after conversion to a contiguous array.
     if isinstance(reference, cp.ndarray):
-        reference_array = reference_array.copy()
+        reference_array = _copy_native_array(reference_array)
     shape = reference_array.shape
     planes = cp.empty((len(terms), *shape), dtype=cp.float64)
     device_basis = asarray(basis)
