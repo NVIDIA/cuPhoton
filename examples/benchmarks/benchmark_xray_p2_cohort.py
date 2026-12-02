@@ -10,7 +10,7 @@ import os
 import platform
 import subprocess
 import sys
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from time import perf_counter
 
@@ -64,6 +64,11 @@ def tile_delivery(detector, result):
 
 
 def main():
+    with ExitStack() as stack:
+        run(stack)
+
+
+def run(stack):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--data", type=Path, required=True)
@@ -84,6 +89,11 @@ def main():
     )
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument(
+        "--qr-pilot",
+        choices=("native", "rank-guard"),
+        help="Try batched Householder QR and small SVD for grouped P2 fits.",
+    )
+    parser.add_argument(
         "--roi", type=int, nargs=4, metavar=("X", "Y", "W", "H")
     )
     parser.add_argument("--tile", type=int, nargs=2, default=(16, 16))
@@ -94,6 +104,12 @@ def main():
         "--warmup-roi", type=int, nargs=4, metavar=("X", "Y", "W", "H")
     )
     args = parser.parse_args()
+    if args.qr_pilot and (
+        args.solver != "grouped-pinv" or args.phase == "normalize"
+    ):
+        parser.error(
+            "--qr-pilot requires --solver grouped-pinv in a fit phase"
+        )
     source = args.source.resolve()
     sys.path.insert(0, str(source / "src"))
     from cuphoton.xray import detector_artifacts as detector
@@ -159,6 +175,25 @@ def main():
             options["p2_solver"] = args.solver
         device = cp.cuda.Device()
         device.use()
+        pilot = None
+        if args.qr_pilot:
+            from xray_p2_batched_qr import BatchedQR
+
+            reference = linear_prediction._grouped_p2_lstsq
+            pilot = BatchedQR(cp, reference, args.qr_pilot == "rank-guard")
+            linear_prediction._grouped_p2_lstsq = pilot
+            stack.callback(
+                setattr, linear_prediction, "_grouped_p2_lstsq", reference
+            )
+            receipt["qr_pilot_sha256"] = digest(
+                Path(__file__).with_name("xray_p2_batched_qr.py")
+            )
+
+            def save_dispatches():
+                receipt["qr_pilot_dispatch"] = pilot.receipt()
+                save()
+
+            stack.callback(save_dispatches)
         prop = cp.cuda.runtime.getDeviceProperties(device.id)
         receipt.update(
             device=prop["name"].decode(),
@@ -179,6 +214,8 @@ def main():
 
         if args.warmup_roi and args.phase == "time":
             build(args.warmup_roi, "warmup")
+            if pilot is not None:
+                pilot.groups.clear()
         if args.phase == "science":
             from xray_p2_science import record_science
 

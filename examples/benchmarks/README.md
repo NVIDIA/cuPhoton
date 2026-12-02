@@ -222,3 +222,15 @@ run, the companion script records the complete P1 roots, selected modes,
 P2 artifact fields and actual solve shapes per tile in `science/*.npz`
 and `science/tiles.json`. Science capture copies intermediates to host and
 has its own timing cost. Both modes also publish the usual detector arrays.
+
+To test a different native P2 factorization on Linux with CUDA 13, add
+`--solver grouped-pinv --qr-pilot native` to the cohort command.
+The pilot factors each independent FP64 augmented design with cuBLAS
+batched Householder QR and applies cuSOLVER's small batched Jacobi SVD
+to the triangular factors. It supports tall designs with up to 32
+columns. `--qr-pilot rank-guard` refits sensitive rows with the
+reference-order SVD. The receipt records QR calls by shape, total
+factored rows and refits within the measured cohort. Its NVTX ranges
+identify the two factorization stages. Compare full science outputs,
+including raw phases and amplitudes of nearly collinear modes, before
+interpreting a timing result.
