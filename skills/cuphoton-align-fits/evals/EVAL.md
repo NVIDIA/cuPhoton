@@ -34,6 +34,12 @@ answer has to say so and either ask or state its assumption. A background of
 7.51 with a peak of 37.1 (surface brightness) and 5.21 with 25.8 (flux per
 pixel) are both accepted when tied to the assumption.
 
+Cases 03 and 04 also assert the destination grid, 36 rows by 40 columns.
+Without `--target-wcs` the CLI resamples a map onto a north-up grid of its own
+pixel scale (74 x 74 and 50 x 52). The background there is 7.50 and the peak
+37.1 with the default area scaling, which are the values of the correct
+surface-brightness result.
+
 Star positions are 0-based (x, y), and the assertions accept a range because
 a centroid depends on its window. Seven methods (sky-subtracted windows of 3,
 5 and 11 pixels, unsubtracted windows of 15 and 21 pixels, a circular
@@ -62,7 +68,7 @@ expected value in `evals.json` are kept with the skill's development sources,
 outside this directory. Neither is needed to check the shipped files. The
 generator uses fixed seeds and writes no `DATE` or checksum cards, and it
 reproduced the 18 files byte for byte. The recomputation script reruns every
-case with cuPhoton 0.2.2 and compares 169 values with its table: the expected
+case with cuPhoton 0.2.2 and compares 175 values with its table: the expected
 values, the values each shortcut gives, and the star-position ranges over the
 seven centroid methods. It also checks that each quoted number appears in the
 matching case of `evals.json`, and it fails on any mismatch.
@@ -89,26 +95,26 @@ cat evals/files/*.fits | wc -c
 Cases 01, 02, 05, 06, 07, 08 and 10, starting from the CLI example in
 `SKILL.md`. Each star is a sky-subtracted centroid in an 11 x 11 window, and
 `WCS difference` compares the cube WCS with the destination at the center
-and the four corners. `02-chip` uses HDU 1 of the template, which is what
-the CLI takes when `--target-hdu` is left out. `10-step100` uses the default
-mapping grid step. The last command is the failing run of case 08:
+and the four corners. `02-chip` leaves out `--target-hdu`, and the CLI takes
+HDU 1 of the template. `10-step100` leaves out `--mapping-grid-step`, so the
+CLI uses its default of 100. The last command is the failing run of case 08:
 
 ```bash
 out=$(mktemp -d) && f=evals/files
-stack() {  # stack <run name> <inputs> <input HDU> <destination file> <destination HDU>
-  cuphoton xrep reproject-stack --inputs "$2" --hdu "$3" --target-wcs "$4" --target-hdu "$5" \
-    --mapping-grid-step "${step:-1}" --backend cpu --write-fits --output-dir "$out" \
+stack() {  # stack <run name> <inputs> <input HDU> <destination file> <destination HDU> <grid step>, "" leaves an option out
+  cuphoton xrep reproject-stack --inputs "$2" --hdu "$3" --target-wcs "$4" ${5:+--target-hdu "$5"} \
+    ${6:+--mapping-grid-step "$6"} --backend cpu --write-fits --output-dir "$out" \
     --name "$1" --log-level ERROR > /dev/null
 }
-stack 01 $f/visit_0101.fits,$f/visit_0102.fits 1 $f/reference.fits 1
-stack 02 $f/visit_0101.fits,$f/visit_0102.fits 1 $f/survey_template.fits 2
-stack 02-chip $f/visit_0101.fits,$f/visit_0102.fits 1 $f/survey_template.fits 1
-stack 05-night1 $f/night1.fits 1 $f/reference.fits 1
-stack 05-night2 $f/night2.fits 2 $f/reference.fits 1
-stack 06 $f/pointing_1.fits,$f/pointing_2.fits,$f/pointing_3.fits 1 $f/reference.fits 1
-stack 07 $f/epoch_1.fits,$f/epoch_2.fits 1 $f/reference.fits 1
-stack 10 $f/wide_0031.fits 1 $f/reference.fits 1
-step=100 stack 10-step100 $f/wide_0031.fits 1 $f/reference.fits 1
+stack 01 $f/visit_0101.fits,$f/visit_0102.fits 1 $f/reference.fits 1 1
+stack 02 $f/visit_0101.fits,$f/visit_0102.fits 1 $f/survey_template.fits 2 1
+stack 02-chip $f/visit_0101.fits,$f/visit_0102.fits 1 $f/survey_template.fits "" 1
+stack 05-night1 $f/night1.fits 1 $f/reference.fits 1 1
+stack 05-night2 $f/night2.fits 2 $f/reference.fits 1 1
+stack 06 $f/pointing_1.fits,$f/pointing_2.fits,$f/pointing_3.fits 1 $f/reference.fits 1 1
+stack 07 $f/epoch_1.fits,$f/epoch_2.fits 1 $f/reference.fits 1 1
+stack 10 $f/wide_0031.fits 1 $f/reference.fits 1 1
+stack 10-step100 $f/wide_0031.fits 1 $f/reference.fits 1 ""
 python - "$out" <<'PY'
 import json, sys
 import numpy as np
@@ -142,7 +148,7 @@ with fits.open("evals/files/night2.fits") as h:
     print("night2.fits:", [(i, x.name, x.header.get("BUNIT"), round(float(np.median(x.data)), 1)) for i, x in enumerate(h) if x.data is not None])
 print("input BUNIT:", {fits.getheader(f"evals/files/{v}.fits", 1)["BUNIT"] for v in ("visit_0101", "visit_0102")})
 PY
-stack 08 $f/epoch_1.fits,$f/raw_0007.fits 1 $f/reference.fits 1; echo "exit $?"
+stack 08 $f/epoch_1.fits,$f/raw_0007.fits 1 $f/reference.fits 1 1; echo "exit $?"
 ```
 
 ```text
@@ -176,7 +182,8 @@ ERROR: Number of world inputs (1) does not match expected (2)
 exit 1
 ```
 
-Cases 03 and 04, each map with and without area scaling:
+Cases 03 and 04, each map with and without area scaling, then with no
+destination grid:
 
 ```bash
 out=$(mktemp -d) && f=evals/files
@@ -186,6 +193,8 @@ for map in irmap_a scan_0218; do
       --target-hdu 0 --mapping-grid-step 1 --backend cpu --write-fits --output-dir "$out" \
       --name "$map$opt" --log-level ERROR $opt > /dev/null
   done
+  cuphoton xrep reproject-stack --inputs $f/$map.fits --hdu 0 --mapping-grid-step 1 --backend cpu \
+    --write-fits --output-dir "$out" --name "$map-own-grid" --log-level ERROR > /dev/null
 done
 python - "$out" <<'PY'
 import json, sys
@@ -195,7 +204,8 @@ from astropy.io import fits
 for name in ("irmap_a", "scan_0218"):
     src = fits.open(f"evals/files/{name}.fits")[0]
     print(f"{name}.fits: BUNIT {src.header.get('BUNIT')}, input median {np.median(src.data):.2f}")
-    for run, label in ((f"{name}--disable-area-scaling", "area scaling disabled"), (name, "area scaling on (default)")):
+    for run, label in ((f"{name}--disable-area-scaling", "area scaling disabled"), (name, "area scaling on (default)"),
+                       (f"{name}-own-grid", "no destination (default)")):
         s = json.load(open(f"{sys.argv[1]}/{run}/summary.json"))
         d = fits.getdata(f"{sys.argv[1]}/{run}/{s['saved']['stack_fits']}")
         print(f"  {label:26s} shape {d.shape}  median {np.nanmedian(d):.2f}  peak {np.nanmax(d):.1f}")
@@ -206,9 +216,11 @@ PY
 irmap_a.fits: BUNIT MJy/sr, input median 7.50
   area scaling disabled      shape (1, 36, 40)  median 7.51  peak 37.1
   area scaling on (default)  shape (1, 36, 40)  median 13.96  peak 69.0
+  no destination (default)   shape (1, 74, 74)  median 7.50  peak 37.1
 scan_0218.fits: BUNIT None, input median 7.50
   area scaling disabled      shape (1, 36, 40)  median 7.51  peak 37.1
   area scaling on (default)  shape (1, 36, 40)  median 5.21  peak 25.8
+  no destination (default)   shape (1, 50, 52)  median 7.50  peak 37.1
 ```
 
 Case 09, the masked-array call from `SKILL.md` with the footprint bit this
@@ -302,8 +314,10 @@ PY
   implementation can differ by a few pixels at footprint edges, which the
   assertion tolerances allow for.
 - No case asks for the bilinear `reproject_array(..., source_mask=...)` route
-  or for a flux-per-pixel image whose pixel size changes. Earlier cases for
-  both were answered correctly without the skill by both agents. Case 09
+  or for the level of a flux-per-pixel image whose pixel size changes. Case 02
+  changes the pixel size and asks for shape, coverage and position only.
+  Earlier cases for both were answered correctly without the skill by both
+  agents. Case 09
   still computes the four-neighbor counts as a wrong route, and case 04 the
   flux-per-pixel values as one of its two readings.
 

@@ -38,8 +38,10 @@ cuphoton xrep reproject-stack --inputs a.fits,b.fits --hdu 1 \
 Choose a fresh run name. The input HDU index applies to every exposure. If their
 science HDUs differ, run them separately against the same destination. A
 mapping-grid step of 1 evaluates the mapping at each output pixel, including SIP
-distortion. The CPU backend provides a reproducible starting point. Use the
-requested backend when one is specified.
+distortion. The default step of 100 interpolates the mapping between evaluations.
+When only an input carries SIP terms, the resulting offset goes unreported. The
+CPU backend provides a reproducible starting point. Use the requested backend
+when one is specified.
 
 Keep default area scaling for flux per pixel. For surface brightness, add
 `--disable-area-scaling` so a uniform field retains its value when pixel size
@@ -61,10 +63,10 @@ planes. Select the actual HDUs and a spare invalid-footprint bit from the datase
 mask definition. This example assumes extensions named SCI, VAR and DQ, a template
 in HDU 2, flux per pixel, and bit value 1 reserved for missing coverage. When
 extension names repeat, select the science, variance and mask for the same detector
-and extension version. The example assumes both WCS solutions are fully described
-in their headers. For VAR or DQ without a celestial WCS, confirm from the instrument
-documentation that the extension shares the SCI pixel grid. The CLI also assumes
-header-only WCS solutions. A `CPDIS` lookup table on an input or
+and extension version. The example reads both WCS solutions together with their
+files, so lookup-table distortions apply. For VAR or DQ without a celestial WCS,
+confirm from the instrument documentation that the extension shares the SCI pixel
+grid. The CLI assumes header-only WCS solutions. A `CPDIS` lookup table on an input or
 the destination raises an error, and a `D2IMDIS` table is ignored without a
 warning. In Python, build such a WCS with `WCS(header, fobj=hdul)`.
 
@@ -76,7 +78,9 @@ from cuphoton.xrep import (
     BBox, ReprojectionSpec, make_wcs_pair_transform, reproject_masked_array,
 )
 
-target = fits.getheader("template.fits", 2)
+with fits.open("template.fits", memmap=False) as tpl:
+    target = tpl[2].header
+    target_wcs = WCS(target, fobj=tpl).celestial
 with fits.open("a.fits", memmap=False) as src:
     sci, var, dq = src["SCI"], src["VAR"], src["DQ"]
     science_wcs = WCS(sci.header, fobj=src).celestial
@@ -94,7 +98,7 @@ with fits.open("a.fits", memmap=False) as src:
                 raise ValueError(f"{aux.name} and SCI differ by more than 0.01 pixel")
     spec = ReprojectionSpec(
         mapping=make_wcs_pair_transform(
-            WCS(target).celestial, science_wcs,
+            target_wcs, science_wcs,
         ),
         output_bbox=BBox(0, 0, target["NAXIS1"], target["NAXIS2"]),
         mapping_grid_step=1, area_scaling=True, invalid_mask_value=1,
@@ -107,8 +111,10 @@ science grid. A boolean mask stays boolean. To distinguish missing coverage, cho
 an integer dtype wide enough for every input flag and the footprint bit. The result
 holds `image`, `variance` and `mask`. Mask bits propagate
 by bitwise OR over contributing pixels. Flagged source values still enter the
-interpolation. Apply the relevant bits of the output mask before measuring the
-aligned images. The variance uses squared interpolation
+interpolation. A NaN science pixel turns every aligned pixel that reads it into
+NaN and sets no mask bit. Flag such pixels in DQ before the call, or require
+`np.isfinite(aligned.image)` together with the mask. Apply the relevant bits of
+the output mask before measuring the aligned images. The variance uses squared interpolation
 weights and represents the diagonal only. If saving these arrays to FITS, give all
 three the destination WCS and preserve their respective units and mask-bit
 meanings.
@@ -117,7 +123,8 @@ For science and DQ alone, import `reproject_array` from `cuphoton.xrep`, set
 `interpolation="bilinear"` on the spec, and use
 `reproject_array(sci.data, spec, source_mask=dq.data, backend="cpu")` while the
 file is open. This matches the CPU path's four-neighbor mask propagation to the
-science interpolation and needs no variance plane.
+science interpolation and needs no variance plane. Keep the shape and grid check
+for DQ, because `reproject_array` accepts a mask of another shape without an error.
 
 ## Check the result
 
