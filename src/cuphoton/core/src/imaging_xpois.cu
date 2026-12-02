@@ -399,6 +399,69 @@ __global__ void gather_patches(
             + offset % kernel_width - kernel_width / 2];
 }
 
+// Each plane is contiguous across x. Only interior pixels can be selected
+// for fitting. Horizontal edge lanes write zero; every row is needed by
+// the vertical pass, including rows inside the top and bottom halos.
+template <bool Horizontal, int FixedTaps>
+__global__ void separable_project(
+    const double* input,
+    const double* filters,
+    const int* source_planes,
+    double* output,
+    int height,
+    int width,
+    int plane_count,
+    int taps) {
+    const int plane = blockIdx.y;
+    const int pixel = blockIdx.x * blockDim.x + threadIdx.x;
+    const int pixels = height * width;
+    if (pixel >= pixels) {
+        return;
+    }
+    const int length = FixedTaps ? FixedTaps : taps;
+    const int radius = length / 2;
+    const int coordinate = Horizontal ? pixel % width : pixel / width;
+    const int limit = Horizontal ? width : height;
+    double sum = 0.0;
+    const int source = Horizontal ? 0 : source_planes[plane];
+    if (source >= 0 && source < plane_count && coordinate >= radius
+        && coordinate < limit - radius) {
+        const double* center =
+            input + static_cast<std::int64_t>(source) * pixels + pixel;
+        const double* weights =
+            filters + static_cast<std::int64_t>(plane) * length;
+        for (int tap = 0; tap < length; ++tap) {
+            const double value =
+                center[(tap - radius) * (Horizontal ? 1 : width)];
+            sum =
+                fma(Horizontal && !isfinite(value) ? 0.0 : value,
+                    weights[length - 1 - tap],
+                    sum);
+        }
+    }
+    output[static_cast<std::int64_t>(plane) * pixels + pixel] = sum;
+}
+
+// The Python wrapper orders the raw planes with the flux reference first.
+// Read its value before rewriting it, using the same discrete kernel sums
+// as build_gaussian_polynomial_basis.
+__global__ void conserve_plane_flux(
+    double* planes, const double* sums, int pixels, int count) {
+    const int pixel = blockIdx.x * blockDim.x + threadIdx.x;
+    if (pixel >= pixels) {
+        return;
+    }
+    const double normalized = planes[pixel] / sums[0];
+    planes[pixel] = normalized;
+    for (int plane = 1; plane < count; ++plane) {
+        if (fabs(sums[plane]) >= 1e-12) {
+            planes[static_cast<std::int64_t>(plane) * pixels + pixel] -=
+                sums[plane] * normalized;
+        }
+    }
+}
+
+template <bool DensePlanes>
 __global__ void weighted_design(
     const double* projected,
     const double* backgrounds,
@@ -421,7 +484,11 @@ __global__ void weighted_design(
     const int columns = basis_count + background_count;
     for (int column = 0; column < basis_count; ++column) {
         design[row * columns + column] =
-            projected[row * basis_count + column] * weight;
+            projected
+                [DensePlanes ? static_cast<std::int64_t>(column) * image_pixels
+                            + pixel
+                             : row * basis_count + column]
+            * weight;
     }
     for (int column = 0; column < background_count; ++column) {
         design[row * columns + basis_count + column] =
@@ -539,6 +606,125 @@ void require_shape(const Array& array, const std::vector<std::int64_t>& shape) {
 
 }  // namespace
 
+PyObject* project_constant_reference(PyObject*, PyObject* arguments) {
+    PyObject *reference_obj, *x_obj, *y_obj, *map_obj, *sums_obj, *scratch_obj,
+        *out_obj;
+    int tile;
+    unsigned long long stream_value;
+    if (!PyArg_ParseTuple(
+            arguments,
+            "OOOOOOOiK",
+            &reference_obj,
+            &x_obj,
+            &y_obj,
+            &map_obj,
+            &sums_obj,
+            &scratch_obj,
+            &out_obj,
+            &tile,
+            &stream_value)) {
+        return nullptr;
+    }
+    try {
+        Array reference(reference_obj), x(x_obj), y(y_obj), mapping(map_obj),
+            scratch(scratch_obj), out(out_obj);
+        std::unique_ptr<Array> sums;
+        reference.require('f', 8, 2);
+        x.require('f', 8, 2);
+        y.require('f', 8, 2);
+        mapping.require('i', 4, 1);
+        scratch.require('f', 8, 3, true);
+        out.require('f', 8, 3, true);
+        const auto h = reference.shape[0], w = reference.shape[1];
+        const auto nx = x.shape[0], ny = y.shape[0];
+        if (reference.size > INT_MAX || x.shape[1] > w || y.shape[1] > h
+            || x.shape[1] < 3 || y.shape[1] < 3 || !(x.shape[1] % 2)
+            || !(y.shape[1] % 2) || nx < 1 || ny < 1 || nx > 65535 || ny > 65535
+            || (tile != 32 && tile != 64 && tile != 128 && tile != 256)) {
+            throw std::invalid_argument(
+                "unsupported native separable projection dimensions or tile width");
+        }
+        require_shape(scratch, {nx, h, w});
+        require_shape(out, {ny, h, w});
+        require_shape(mapping, {ny});
+        if (sums_obj != Py_None) {
+            sums = std::make_unique<Array>(sums_obj);
+            sums->require('f', 8, 1);
+            require_shape(*sums, {ny});
+        }
+        {
+            Detached detached;
+            StreamGuard stream(stream_value);
+            for (auto* array : {&reference, &x, &y, &mapping, &scratch, &out}) {
+                array->wait(stream.stream);
+            }
+            if (sums) {
+                sums->wait(stream.stream);
+            }
+            const auto blocks_x =
+                static_cast<unsigned>((reference.size + tile - 1) / tile);
+            dim3 horizontal(blocks_x, nx), vertical(blocks_x, ny);
+            if (x.shape[1] == 15) {
+                separable_project<true, 15>
+                    <<<horizontal, tile, 0, stream.stream>>>(
+                        reference.data<double>(),
+                        x.data<double>(),
+                        nullptr,
+                        scratch.data<double>(),
+                        h,
+                        w,
+                        1,
+                        15);
+            } else {
+                separable_project<true, 0>
+                    <<<horizontal, tile, 0, stream.stream>>>(
+                        reference.data<double>(),
+                        x.data<double>(),
+                        nullptr,
+                        scratch.data<double>(),
+                        h,
+                        w,
+                        1,
+                        x.shape[1]);
+            }
+            if (y.shape[1] == 15) {
+                separable_project<false, 15>
+                    <<<vertical, tile, 0, stream.stream>>>(
+                        scratch.data<double>(),
+                        y.data<double>(),
+                        mapping.data<int>(),
+                        out.data<double>(),
+                        h,
+                        w,
+                        nx,
+                        15);
+            } else {
+                separable_project<false, 0>
+                    <<<vertical, tile, 0, stream.stream>>>(
+                        scratch.data<double>(),
+                        y.data<double>(),
+                        mapping.data<int>(),
+                        out.data<double>(),
+                        h,
+                        w,
+                        nx,
+                        y.shape[1]);
+            }
+            if (sums) {
+                conserve_plane_flux<<<blocks_x, tile, 0, stream.stream>>>(
+                    out.data<double>(),
+                    sums->data<double>(),
+                    reference.size,
+                    ny);
+            }
+            stream.finish();
+        }
+        Py_RETURN_NONE;
+    } catch (...) {
+        return translate_exception();
+    }
+}
+
 PyObject* solve_constant_kernel(PyObject*, PyObject* arguments) {
     PyObject* inputs;
     PyObject* outputs;
@@ -556,14 +742,20 @@ PyObject* solve_constant_kernel(PyObject*, PyObject* arguments) {
         return nullptr;
     }
     try {
-        if (!PyTuple_Check(inputs) || PyTuple_Size(inputs) != 5
+        if (!PyTuple_Check(inputs)
+            || (PyTuple_Size(inputs) != 5 && PyTuple_Size(inputs) != 6)
             || !PyTuple_Check(outputs) || PyTuple_Size(outputs) != 6) {
             throw std::invalid_argument(
-                "native xPois expects five inputs and six outputs");
+                "native xPois expects five inputs, optional planes and six outputs");
         }
         Array reference(PyTuple_GetItem(inputs, 0));
         Array target(PyTuple_GetItem(inputs, 1));
         Array basis(PyTuple_GetItem(inputs, 4));
+        std::unique_ptr<Array> planes;
+        if (PyTuple_Size(inputs) == 6) {
+            planes = std::make_unique<Array>(PyTuple_GetItem(inputs, 5));
+            planes->require('f', 8, 3);
+        }
         std::unique_ptr<Array> variance;
         std::unique_ptr<Array> input_mask;
         if (PyTuple_GetItem(inputs, 2) != Py_None) {
@@ -626,6 +818,9 @@ PyObject* solve_constant_kernel(PyObject*, PyObject* arguments) {
             throw std::invalid_argument(
                 "kernel_shape leaves no valid interior pixels to fit");
         }
+        if (planes) {
+            require_shape(*planes, {basis_count, height, width});
+        }
         require_shape(kernel, {kernel_height, kernel_width});
         require_shape(coefficients, {columns});
         if (fft_height < height + kernel_height - 1
@@ -657,6 +852,9 @@ PyObject* solve_constant_kernel(PyObject*, PyObject* arguments) {
                      &background,
                      &coefficients}) {
                 array->wait(stream.stream);
+            }
+            if (planes) {
+                planes->wait(stream.stream);
             }
             if (variance) {
                 variance->wait(stream.stream);
@@ -776,14 +974,21 @@ PyObject* solve_constant_kernel(PyObject*, PyObject* arguments) {
                     + std::to_string(columns) + " coefficients");
             }
             auto& libraries = workspace.libraries;
-            auto& reversed = workspace.reversed.resize(basis.size);
+            auto& reversed = workspace.reversed;
             auto& backgrounds = workspace.backgrounds.resize(
                 static_cast<std::size_t>(pixels) * background_count);
-            reverse_basis<<<blocks(basis.size), threads, 0, stream.stream>>>(
-                basis.data<double>(),
-                reversed.get(),
-                basis_count,
-                kernel_pixels);
+            if (!planes) {
+                reversed.resize(basis.size);
+                reverse_basis<<<
+                    blocks(basis.size),
+                    threads,
+                    0,
+                    stream.stream>>>(
+                    basis.data<double>(),
+                    reversed.get(),
+                    basis_count,
+                    kernel_pixels);
+            }
             background_basis<<<
                 blocks(backgrounds.count),
                 threads,
@@ -797,8 +1002,8 @@ PyObject* solve_constant_kernel(PyObject*, PyObject* arguments) {
             void (*gather_end)(void*) = nullptr;
             void* gather_state = nullptr;
 #if defined(__ELF__)
-            if (basis_count == 9 && kernel_height == 15 && kernel_width == 15
-                && xpois_gather_mode) {
+            if (!planes && basis_count == 9 && kernel_height == 15
+                && kernel_width == 15 && xpois_gather_mode) {
                 const int format = xpois_gather_mode();
                 if (format >= 0) {
                     if (!xpois_gather_begin || !xpois_gather_project
@@ -820,12 +1025,15 @@ PyObject* solve_constant_kernel(PyObject*, PyObject* arguments) {
             std::unique_ptr<void, decltype(gather_end)> gather(
                 gather_state, gather_end);
             auto& patches = workspace.patches;
-            if (!gather) {
+            if (!planes && !gather) {
                 patches.resize(
                     static_cast<std::size_t>(chunk_rows) * kernel_pixels);
             }
-            auto& projected = workspace.projected.resize(
-                static_cast<std::size_t>(chunk_rows) * basis_count);
+            auto& projected = workspace.projected;
+            if (!planes) {
+                projected.resize(
+                    static_cast<std::size_t>(chunk_rows) * basis_count);
+            }
             auto& design = workspace.design.resize(
                 static_cast<std::size_t>(chunk_rows) * columns);
             auto& weighted_target =
@@ -854,7 +1062,7 @@ PyObject* solve_constant_kernel(PyObject*, PyObject* arguments) {
                         throw std::runtime_error(
                             "xPois packed projection failed");
                     }
-                } else {
+                } else if (!planes) {
                     gather_patches<<<
                         blocks(static_cast<std::int64_t>(rows) * kernel_pixels),
                         threads,
@@ -881,18 +1089,35 @@ PyObject* solve_constant_kernel(PyObject*, PyObject* arguments) {
                         projected.get(),
                         basis_count);
                 }
-                weighted_design<<<blocks(rows), threads, 0, stream.stream>>>(
-                    projected.get(),
-                    backgrounds.get(),
-                    target_clean.get(),
-                    variance_data,
-                    selected.get() + start,
-                    design.get(),
-                    weighted_target.get(),
-                    rows,
-                    basis_count,
-                    background_count,
-                    pixels);
+                if (planes) {
+                    weighted_design<true>
+                        <<<blocks(rows), threads, 0, stream.stream>>>(
+                            planes->data<double>(),
+                            backgrounds.get(),
+                            target_clean.get(),
+                            variance_data,
+                            selected.get() + start,
+                            design.get(),
+                            weighted_target.get(),
+                            rows,
+                            basis_count,
+                            background_count,
+                            pixels);
+                } else {
+                    weighted_design<false>
+                        <<<blocks(rows), threads, 0, stream.stream>>>(
+                            projected.get(),
+                            backgrounds.get(),
+                            target_clean.get(),
+                            variance_data,
+                            selected.get() + start,
+                            design.get(),
+                            weighted_target.get(),
+                            rows,
+                            basis_count,
+                            background_count,
+                            pixels);
+                }
                 gemm(
                     libraries.blas,
                     CUBLAS_OP_N,

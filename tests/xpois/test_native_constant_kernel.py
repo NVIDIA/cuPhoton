@@ -18,6 +18,7 @@ from cuphoton.core import _native_imaging
 from cuphoton.xpois.ois import (
     GaussianBasisComponent,
     build_gaussian_polynomial_basis,
+    prepare_constant_kernel_reference,
     solve_constant_kernel,
     solve_constant_kernel_device,
 )
@@ -268,4 +269,113 @@ def test_native_constant_kernel_rejects_length_one_axes(
             [GaussianBasisComponent(1.5, 0)],
             kernel_shape=kernel_shape,
             backend="native",
+        )
+
+
+@pytest.mark.parametrize(
+    "kernel_shape,flux_conserve,reference_index",
+    [((15, 15), False, 0), ((7, 11), True, 2)],
+)
+def test_native_separable_reference_snapshot(
+    native_cupy, monkeypatch, kernel_shape, flux_conserve, reference_index
+):
+    cp = native_cupy
+    rng = np.random.default_rng(81)
+    reference = rng.normal(size=(59, 67))
+    reference[24, 27] = np.nan
+    components = [
+        GaussianBasisComponent(1.5, 2),
+        GaussianBasisComponent(3, 1),
+    ]
+    options = dict(
+        kernel_shape=kernel_shape,
+        flux_conserve=flux_conserve,
+        flux_reference_index=reference_index,
+    )
+    device_reference = cp.asarray(reference)
+    with _forbid_cupy_compilation(monkeypatch):
+        prepared = prepare_constant_kernel_reference(
+            device_reference, components, **options
+        )
+    assert (
+        prepared.nbytes
+        == reference.nbytes * 10 + 9 * np.prod(kernel_shape) * 8
+    )
+    # Overwrite the input allocation at the same device address.
+    device_reference.fill(31)
+    for index in range(2):
+        variance = rng.uniform(1, 3, reference.shape)
+        variance[12, 9] = np.inf
+        target = rng.normal(size=reference.shape)
+        target[13, 26] = np.nan
+        options_fit = dict(
+            backend="native",
+            variance=variance,
+            background_degree=index,
+            fit_mask=rng.random(reference.shape) > 0.3,
+            **options,
+        )
+        baseline = solve_constant_kernel(
+            reference, target, components, **options_fit
+        )
+        fresh = solve_constant_kernel(
+            reference,
+            target,
+            components,
+            projection="separable",
+            **options_fit,
+        )
+        with _forbid_cupy_compilation(monkeypatch):
+            reused = solve_constant_kernel_device(
+                prepared, target, components, **options_fit
+            )
+        assert (
+            baseline.fit_pixel_count
+            == fresh.fit_pixel_count
+            == reused.fit_pixel_count
+        )
+        assert baseline.dof == fresh.dof == reused.dof
+        assert baseline.basis_terms == fresh.basis_terms == reused.basis_terms
+        for name in (
+            "kernel",
+            "kernel_coefficients",
+            "background_coefficients",
+            "basis_kernels",
+            "background",
+            "matched",
+            "residual",
+            "fit_mask",
+        ):
+            a = getattr(baseline, name)
+            b = getattr(fresh, name)
+            np.testing.assert_array_equal(
+                cp.asnumpy(getattr(reused, name)), b
+            )
+            np.testing.assert_array_equal(np.isnan(a), np.isnan(b))
+            np.testing.assert_allclose(a, b, rtol=5e-12, atol=5e-12)
+        assert fresh.chi2 == reused.chi2
+        assert baseline.chi2 == pytest.approx(fresh.chi2, rel=1e-12)
+        # Outputs belong to the caller. Their mutation cannot change a
+        # subsequent fit sharing the same reference.
+        reused.basis_kernels.fill(0)
+    with pytest.raises(ValueError, match="same shape"):
+        solve_constant_kernel_device(
+            prepared,
+            np.zeros((34, 35)),
+            components,
+            backend="native",
+            **options,
+        )
+    with pytest.raises(ValueError, match="prepared reference basis"):
+        solve_constant_kernel_device(
+            prepared, target, components[:1], backend="native", **options
+        )
+    with pytest.raises(ValueError, match="ill-conditioned|singular"):
+        solve_constant_kernel_device(
+            device_reference,
+            target,
+            components,
+            backend="native",
+            projection="separable",
+            **options,
         )

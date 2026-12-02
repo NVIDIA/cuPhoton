@@ -13,6 +13,10 @@ import numpy as np
 
 from cuphoton.core._native_imaging import asarray, extension
 
+from ._reference import (
+    PreparedConstantKernelReference,
+    prepare_constant_kernel_reference,
+)
 from .ois import (
     DeviceConstantKernelFitResult,
     GaussianBasisComponent,
@@ -32,6 +36,8 @@ def solve_constant_kernel_device(
     background_degree: int = 0,
     flux_conserve: bool = False,
     flux_reference_index: int = 0,
+    projection: str = "dense",
+    tile_width: int = 128,
 ) -> DeviceConstantKernelFitResult:
     """Solve on the active device without CuPy-generated GPU programs.
 
@@ -56,7 +62,41 @@ def solve_constant_kernel_device(
         if isinstance(value, cp.ndarray) and value.device.id != active_device:
             raise ValueError(f"{name} must reside on the active CUDA device")
 
-    reference_array = asarray(reference, np.float64)
+    if projection not in ("dense", "separable"):
+        raise ValueError("projection must be 'dense' or 'separable'")
+    prepared = None
+    if isinstance(reference, PreparedConstantKernelReference):
+        prepared = reference
+        if (
+            prepared.components != tuple(components)
+            or prepared.kernel_shape != tuple(kernel_shape)
+            or prepared.flux_conserve != flux_conserve
+            or (
+                flux_conserve
+                and prepared.flux_reference_index != flux_reference_index
+            )
+        ):
+            raise ValueError(
+                "prepared reference basis differs from the requested basis"
+            )
+        if prepared.device_id != active_device:
+            raise ValueError(
+                "prepared reference must reside on the active CUDA device"
+            )
+    elif projection == "separable":
+        prepared = prepare_constant_kernel_reference(
+            reference,
+            components,
+            kernel_shape=kernel_shape,
+            flux_conserve=flux_conserve,
+            flux_reference_index=flux_reference_index,
+            tile_width=tile_width,
+        )
+    reference_array = (
+        asarray(reference, np.float64)
+        if prepared is None
+        else prepared._reference
+    )
     target_array = asarray(target, np.float64)
     if reference_array.ndim != 2 or target_array.ndim != 2:
         raise ValueError("reference and target must be 2D arrays")
@@ -87,18 +127,23 @@ def solve_constant_kernel_device(
     if background_degree < 0:
         raise ValueError("background degree must be non-negative")
     background_count = len(triangular_degree_pairs(background_degree))
-    basis_host, basis_terms = build_gaussian_polynomial_basis(
-        kernel_shape,
-        components,
-        flux_conserve=flux_conserve,
-        flux_reference_index=flux_reference_index,
-    )
-    if 1 in basis_host.shape[1:]:
-        raise ValueError(
-            "native xPois requires both kernel dimensions greater than one; "
-            "use backend='cupy' for length-one kernels"
+    if prepared is None:
+        basis_host, basis_terms = build_gaussian_polynomial_basis(
+            kernel_shape,
+            components,
+            flux_conserve=flux_conserve,
+            flux_reference_index=flux_reference_index,
         )
-    basis = asarray(basis_host)
+        if 1 in basis_host.shape[1:]:
+            raise ValueError(
+                "native xPois requires both kernel dimensions greater than "
+                "one; use backend='cupy' for length-one kernels"
+            )
+        basis = asarray(basis_host)
+    else:
+        # A returned result owns mutable arrays. Never expose a cache buffer.
+        basis = prepared._basis.copy()
+        basis_terms = prepared._terms
     basis_count = basis.shape[0]
     coefficients = cp.empty(basis_count + background_count, dtype=cp.float64)
     kernel = cp.empty(basis.shape[1:], dtype=cp.float64)
@@ -108,8 +153,17 @@ def solve_constant_kernel_device(
     background = cp.empty(shape, dtype=cp.float64)
     fft_height = next_fast_len(shape[0] + kernel.shape[0] - 1, real=True)
     fft_width = next_fast_len(shape[1] + kernel.shape[1] - 1, real=True)
+    inputs: tuple[Any, ...] = (
+        reference_array,
+        target_array,
+        variance_array,
+        mask_array,
+        basis,
+    )
+    if prepared is not None:
+        inputs += (prepared._planes,)
     receipt = native.solve_constant_kernel(
-        (reference_array, target_array, variance_array, mask_array, basis),
+        inputs,
         (kernel, matched, residual, mask, background, coefficients),
         background_degree,
         fft_height,
