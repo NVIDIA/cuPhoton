@@ -188,3 +188,37 @@ accepted wall median. Successful pilots remain pilots.
 Reported medians are descriptive; no confidence interval or significance
 estimate is inferred from a small cohort. Complete numerical and disclosure
 qualification remains the campaign owner's responsibility.
+
+## xRay detector P2 fits
+
+Run `benchmark_xray_p2_cohort.py` with a CUDA-enabled source checkout,
+a pair of supported on/off detector cubes, and a fresh output directory.
+For example, in Bash with `DATA`, `ON`, and `OFF` set for the acquisition:
+
+```bash
+driver=examples/benchmarks/benchmark_xray_p2_cohort.py
+common=(--source . --data "$DATA" --on "$ON" --off "$OFF"
+        --normalization results/normalization)
+python "$driver" "${common[@]}" --phase normalize --output results/prepare
+for solver in serial-lstsq grouped-pinv; do
+    python "$driver" "${common[@]}" --phase time --solver "$solver" \
+        --roi 0 0 64 32 --warmup-roi 0 0 16 4 --threads 4 \
+        --output "results/time-$solver"
+done
+```
+
+The detector computes the global time offset during normalization. Supply
+`--zero-offset-index` to both commands to use an acquisition-specific
+override. Each process reads the original HDF5 ROI, applies preprocessing,
+fits the traces and publishes the six output arrays. Its timer starts at API
+entry and stops after publication and device synchronization. The receipt
+includes source hashes, fit counts, device details, whole-cohort throughput
+and the time from each prepared tile's handoff to its ordered delivery.
+Compare the same ROI, tile, masks and normalization across solvers.
+
+Use `--phase cold` for a run without warmup. Its `xray_whole_cohort` NVTX
+range can be selected in Nsight Systems. In a separate `--phase science`
+run, the companion script records the complete P1 roots, selected modes,
+P2 artifact fields and actual solve shapes per tile in `science/*.npz`
+and `science/tiles.json`. Science capture copies intermediates to host and
+has its own timing cost. Both modes also publish the usual detector arrays.
