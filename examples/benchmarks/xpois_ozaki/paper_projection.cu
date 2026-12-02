@@ -2,8 +2,13 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
 //
 // Experimental implementation of Mazumder et al., arXiv:2609.37693v1.
-// This entry point accepts the real, contiguous XPOIS patch projection only.
+// The solver interposer uses its published 9-by-225 shapes. The calibration
+// benchmark builds only the standalone contraction for a specified weight bank.
+#ifdef CUPHOTON_CALIBRATION_K
+#include <calibration_scheme.h>
+#else
 #include "scheme_tables.h"
+#endif
 #include <cuda_runtime.h>
 #include <cuda_fp4.h>
 #include <cuda_fp8.h>
@@ -24,7 +29,15 @@
 namespace {
 using u64 = unsigned long long;
 using u128 = unsigned __int128;
+#ifdef CUPHOTON_CALIBRATION_K
+constexpr int kActual = CUPHOTON_CALIBRATION_K;
+constexpr int mActual = CUPHOTON_CALIBRATION_WEIGHTS;
+constexpr int kPadded = (kActual + 127) / 128 * 128;
+constexpr int mPadded = (mActual + 15) / 16 * 16;
+static_assert(kActual > 0 && kActual <= 8192 && mActual > 0 && mActual <= 8192);
+#else
 constexpr int kActual = 225, kPadded = 256, mActual = 9, mPadded = 16;
+#endif
 #define CHECK_API(call)                                                        \
     do {                                                                       \
         const auto status_ = (call);                                           \
@@ -396,7 +409,8 @@ void project(
     auto crtOff =
         arena.reserve(static_cast<size_t>(n) * mActual * sizeof(u128));
     auto lutOff = arena.reserve(cfg.lut.size());
-    size_t scaleSize = (np + 127u) / 128 * 128 * (kPadded / 16);
+    size_t scaleSize =
+        (std::max(np, mPadded) + 127u) / 128 * 128 * (kPadded / 16);
     auto scaleOff = arena.reserve(fp4 ? scaleSize : 0);
     unsigned char* memory;
     CHECK_API(cudaMallocAsync(&memory, arena.bytes, stream));
@@ -465,6 +479,32 @@ void project(
     CHECK_API(cudaFreeAsync(memory, stream));
 }
 
+}  // namespace
+
+extern "C" int xpois_paper_project(
+    int fp4,
+    int rows,
+    const double* a,
+    const double* b,
+    double* c,
+    cudaStream_t stream) {
+    if ((fp4 != 0 && fp4 != 1) || rows < 1 || rows > 65536 || !a || !b || !c) {
+        return 1;
+    }
+    if (fp4) {
+        project<true>(rows, a, b, c, stream);
+    } else {
+        project<false>(rows, a, b, c, stream);
+    }
+    return 0;
+}
+
+#ifdef CUPHOTON_CALIBRATION_K
+extern "C" bool calibration_shape_matches(int k, int weights) {
+    return k == kActual && weights == mActual;
+}
+#else
+namespace {
 // A CTA holds one 15 x 15 patch in registers through its maximum reduction
 // and packs all residue planes before advancing to another selected pixel.
 // Basis rows use the same arithmetic and the left-hand tables.
@@ -743,6 +783,12 @@ __attribute__((destructor)) void reportCalls() {
 }
 }  // namespace
 
+extern "C" void xpois_projection_counts(
+    unsigned long long* completedCalls, unsigned long long* rows) {
+    *completedCalls = calls.load(std::memory_order_relaxed);
+    *rows = rowCount.load(std::memory_order_relaxed);
+}
+
 extern "C" int xpois_gather_mode() {
     if (std::strcmp(mode(), "fp4-gather") == 0) {
         return 1;
@@ -806,24 +852,6 @@ extern "C" void xpois_gather_end(void* state) {
     delete static_cast<GatherState*>(state);
 }
 
-extern "C" int xpois_paper_project(
-    int fp4,
-    int rows,
-    const double* a,
-    const double* b,
-    double* c,
-    cudaStream_t stream) {
-    if ((fp4 != 0 && fp4 != 1) || rows < 1 || rows > 65536 || !a || !b || !c) {
-        return 1;
-    }
-    if (fp4) {
-        project<true>(rows, a, b, c, stream);
-    } else {
-        project<false>(rows, a, b, c, stream);
-    }
-    return 0;
-}
-
 extern "C" cublasStatus_t cublasGemmEx(
     cublasHandle_t h,
     cublasOperation_t ta,
@@ -844,10 +872,20 @@ extern "C" cublasStatus_t cublasGemmEx(
     int ldc,
     cublasComputeType_t compute,
     cublasGemmAlgo_t algo) {
-    bool projection = m == mActual && n > 0 && k == kActual && lda == kActual
+    static const bool fp4 = std::strcmp(mode(), "fp4") == 0;
+    static const bool fp8 = std::strcmp(mode(), "fp8") == 0;
+    cublasPointerMode_t pointer;
+    bool projection = (fp4 || fp8) && h && a && b && c && alpha && beta
+        && m == mActual && n > 0 && n <= 65536 && k == kActual && lda == kActual
         && ldb == kActual && ldc == mActual && ta == CUBLAS_OP_T
         && tb == CUBLAS_OP_N && at == CUDA_R_64F && bt == CUDA_R_64F
-        && ct == CUDA_R_64F && compute == CUBLAS_COMPUTE_64F;
+        && ct == CUDA_R_64F && compute == CUBLAS_COMPUTE_64F
+        && (algo == CUBLAS_GEMM_DEFAULT
+            || algo == CUBLAS_GEMM_DEFAULT_TENSOR_OP)
+        && cublasGetPointerMode(h, &pointer) == CUBLAS_STATUS_SUCCESS
+        && pointer == CUBLAS_POINTER_MODE_HOST
+        && *static_cast<const double*>(alpha) == 1.0
+        && *static_cast<const double*>(beta) == 0.0;
     if (!projection) {
         others.fetch_add(1, std::memory_order_relaxed);
         using Func = cublasStatus_t (*)(
@@ -876,7 +914,7 @@ extern "C" cublasStatus_t cublasGemmEx(
             ? reinterpret_cast<Func>(dlsym(library, "cublasGemmEx"))
             : nullptr;
         if (!real) {
-            std::abort();
+            return CUBLAS_STATUS_NOT_INITIALIZED;
         }
         return real(
             h,
@@ -899,18 +937,12 @@ extern "C" cublasStatus_t cublasGemmEx(
             compute,
             algo);
     }
-    static const bool fp4 = std::strcmp(mode(), "fp4") == 0;
-    static const bool fp8 = std::strcmp(mode(), "fp8") == 0;
     static const bool trace = std::getenv("XPOIS_MARK_PROJECTION") != nullptr;
-    cublasPointerMode_t pointer;
-    CHECK_API(cublasGetPointerMode(h, &pointer));
-    if ((!fp4 && !fp8) || pointer != CUBLAS_POINTER_MODE_HOST
-        || *static_cast<const double*>(alpha) != 1.0
-        || *static_cast<const double*>(beta) != 0.0) {
-        return CUBLAS_STATUS_NOT_SUPPORTED;
-    }
     cudaStream_t stream;
-    CHECK_API(cublasGetStream(h, &stream));
+    cublasStatus_t streamStatus = cublasGetStream(h, &stream);
+    if (streamStatus != CUBLAS_STATUS_SUCCESS) {
+        return streamStatus;
+    }
     calls.fetch_add(1, std::memory_order_relaxed);
     rowCount.fetch_add(n, std::memory_order_relaxed);
     if (trace) {
@@ -928,3 +960,4 @@ extern "C" cublasStatus_t cublasGemmEx(
     }
     return status == 0 ? CUBLAS_STATUS_SUCCESS : CUBLAS_STATUS_NOT_SUPPORTED;
 }
+#endif  // CUPHOTON_CALIBRATION_K

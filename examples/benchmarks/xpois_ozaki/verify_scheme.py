@@ -21,7 +21,6 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-K = 225
 
 
 def read_scheme(path, fmt):
@@ -138,7 +137,7 @@ def simulate(left_rows, right_rows, channels, fmt):
     return np.asarray(reconstruction, dtype=np.float64)
 
 
-def verify_tables(channels, fmt):
+def verify_tables(channels, fmt, k=225):
     divisor = 2 if fmt == "fp4" else 1
     legal = encodings(fmt)
     modulus_pairs = 0
@@ -163,13 +162,13 @@ def verify_tables(channels, fmt):
             )
         modulus_pairs += m * m
         acc = int(
-            (K * np.abs(left).max(axis=0) * np.abs(right).max(axis=0)).max()
+            (k * np.abs(left).max(axis=0) * np.abs(right).max(axis=0)).max()
         )
         ep = max(2 * m, (m - 1) * sum(w))
         assert acc <= 2**24 and ep <= 2**24
         peak_acc, peak_ep = max(peak_acc, acc), max(peak_ep, ep)
     P = math.prod(moduli)
-    assert (K << 107) < P < (1 << 127)
+    assert (k << 107) < P < (1 << 127)
     return {
         "all_residue_pairs": modulus_pairs,
         "upper_bound_each_logical_dot": peak_acc,
@@ -181,31 +180,32 @@ def verify_tables(channels, fmt):
     }
 
 
-def test_rows():
+def test_rows(k=225):
     rng = np.random.default_rng(754733)
     low = np.nextafter(0.0, 1.0)
     high = np.finfo(float).max
-    rows = [rng.normal(size=K) for _ in range(4)]
+    rows = [rng.normal(size=k) for _ in range(4)]
     rows.extend(
         [
-            np.zeros(K),
-            np.ones(K),
-            -np.ones(K),
-            np.full(K, high),
-            np.full(K, -high),
-            np.full(K, low),
-            np.full(K, -low),
+            np.zeros(k),
+            np.ones(k),
+            -np.ones(k),
+            np.full(k, high),
+            np.full(k, -high),
+            np.full(k, low),
+            np.full(k, -low),
             np.ldexp(
-                rng.uniform(-1, 1, size=K), rng.integers(-1070, 1000, size=K)
+                rng.uniform(-1, 1, size=k), rng.integers(-1070, 1000, size=k)
             ),
-            np.tile(np.array([1.0, -1.0]), (K + 1) // 2)[:K],
+            np.tile(np.array([1.0, -1.0]), (k + 1) // 2)[:k],
         ]
     )
     # Severe cancellation and shared-exponent tails; exact results include
     # zeros, +/- infinity on final overflow, and subnormal rounded outputs.
-    one = np.zeros(K)
+    one = np.zeros(k)
     one[0] = 1.0
-    one[1] = 2**-54
+    if k > 1:
+        one[1] = 2**-54
     rows.append(one)
     right = [*rows, np.roll(rows[-2], 1)]
     return np.stack(rows), np.stack(right)
@@ -229,8 +229,13 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--output", type=Path)
     p.add_argument("--header", type=Path, default=HERE / "scheme_tables.h")
+    p.add_argument(
+        "--k", type=int, default=225, help="Certified dot-product length"
+    )
     args = p.parse_args()
-    rows_a, rows_b = test_rows()
+    if not 1 <= args.k <= 8192:
+        p.error("k must be in [1, 8192]")
+    rows_a, rows_b = test_rows(args.k)
     truth = reference(rows_a, rows_b)
     # Check exact halfway cases for round-to-nearest, ties-to-even.
     assert final_float(2**53 + 1, 53) == 1.0
@@ -247,13 +252,13 @@ def main():
     assert quantize_row([1.0, 2**-54])[1][1] == 0
     v = {
         "header_sha256": sha256(args.header.read_bytes()).hexdigest(),
-        "k": K,
+        "k": args.k,
         "reference_output_sha256": sha256(truth.tobytes()).hexdigest(),
         "formats": {},
     }
     for fmt in ("fp4", "fp8"):
         channels = read_scheme(args.header, fmt)
-        record = verify_tables(channels, fmt)
+        record = verify_tables(channels, fmt, args.k)
         out = simulate(rows_a, rows_b, channels, fmt)
         assert np.array_equal(out.view(np.uint64), truth.view(np.uint64))
         record["matched_binary64_dots"] = truth.size

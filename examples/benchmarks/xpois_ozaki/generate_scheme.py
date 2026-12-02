@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
-"""Build K=225 instances of Mazumder et al. eqs. (1), (3), (7), (8) and (11a).
+"""Build certified FP4/FP8 residue tables for a chosen dot-product length.
 
 The finite search includes prime powers up to 225 (FP4) or 384 (FP8),
 bases 2..32, one limb, two-limb Toom and two-limb schoolbook forms.
@@ -8,6 +8,7 @@ The prime-power restriction makes exact minimum-count selection over this
 candidate pool an integer dynamic program with one group per prime.
 """
 
+import argparse
 import json
 from dataclasses import dataclass
 from math import gcd, isqrt, prod
@@ -15,9 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-K = 225
 LIMIT = 1 << 24
-WINDOW = K << 107
 HERE = Path(__file__).resolve().parent
 
 
@@ -35,7 +34,7 @@ class Channel:
         return len(self.weights)
 
 
-def alphabet(fmt):
+def alphabet(fmt, k):
     if fmt == "fp4":
         magnitudes = [
             1,
@@ -51,7 +50,7 @@ def alphabet(fmt):
         # representable without scaling.
         magnitudes = [
             n
-            for n in range(1, isqrt(LIMIT // K) + 1)
+            for n in range(1, min(448, isqrt(LIMIT // k)) + 1)
             if n % (1 << max(n.bit_length() - 4, 0)) == 0
         ]
     return np.array(
@@ -83,8 +82,8 @@ def least_table(residue, cost, modulus):
     return first if len(first) == modulus else None
 
 
-def candidates(fmt):
-    values = alphabet(fmt)
+def candidates(fmt, k):
+    values = alphabet(fmt, k)
     x, y = np.meshgrid(values, values, indexing="ij")
     x = x.ravel()
     y = y.ravel()
@@ -128,7 +127,7 @@ def candidates(fmt):
                     left = planes[ix][:, active].copy()
                     right = planes[ix][:, [swapped[i] for i in active]].copy()
                     bound = (
-                        K
+                        k
                         * np.abs(left).max(axis=0).astype(np.int64)
                         * np.abs(right).max(axis=0)
                     )
@@ -150,7 +149,7 @@ def candidates(fmt):
     return best
 
 
-def select(pool):
+def select(pool, k):
     # With only prime powers in the pool, selecting at most one power per
     # prime is necessary and sufficient for pairwise coprimality. Each state
     # retains the largest exact product at a given GEMM count.
@@ -165,7 +164,7 @@ def select(pool):
                 product = p * m
                 if product > states.get(newq, (0, ()))[0]:
                     states[newq] = (product, mods + (m,))
-    q = min(q for q, (p, _) in states.items() if p > WINDOW)
+    q = min(q for q, (p, _) in states.items() if p > (k << 107))
     product, mods = states[q]
     assert product < 2**127
     return [pool[m] for m in mods], max(
@@ -173,8 +172,8 @@ def select(pool):
     )
 
 
-def certify(fmt, channels):
-    allowed = set(alphabet(fmt).tolist())
+def certify(fmt, channels, k):
+    allowed = set(alphabet(fmt, k).tolist())
     for c in channels:
         m = c.modulus
         assert c.left.shape == c.right.shape == (m, c.rank) and c.rank <= 8
@@ -187,7 +186,7 @@ def certify(fmt, channels):
         ) @ c.right.astype(np.int64).T
         assert np.array_equal(found % m, expected), (fmt, m, c.form)
         bounds = (
-            K
+            k
             * np.abs(c.left).max(0).astype(np.int64)
             * np.abs(c.right).max(0)
         )
@@ -200,7 +199,7 @@ def certify(fmt, channels):
     assert all(
         gcd(x, y) == 1 for i, x in enumerate(moduli) for y in moduli[:i]
     )
-    assert WINDOW < prod(moduli) < 2**127
+    assert (k << 107) < prod(moduli) < 2**127
 
 
 def write_header(schemes, path):
@@ -258,20 +257,20 @@ def write_header(schemes, path):
     path.write_text("\n".join(lines) + "\n")
 
 
-def generate():
+def generate(k=225):
     schemes = {}
     reports = {}
     for fmt in ("fp4", "fp8"):
-        pool = candidates(fmt)
-        channels, smaller_max = select(pool)
-        certify(fmt, channels)
+        pool = candidates(fmt, k)
+        channels, smaller_max = select(pool, k)
+        certify(fmt, channels, k)
         product = prod(c.modulus for c in channels)
         reports[fmt] = {
-            "k": K,
+            "k": k,
             "q": sum(c.rank for c in channels),
             "moduli_product": str(product),
             "product_bits": product.bit_length(),
-            "window_required_strictly_greater_than": str(WINDOW),
+            "window_required_strictly_greater_than": str(k << 107),
             "max_product_at_any_smaller_q_in_pool": str(smaller_max),
             "feasible_prime_powers_in_pool": len(pool),
             "channels": [
@@ -294,11 +293,22 @@ if __name__ == "__main__":
         raise RuntimeError(
             "Run with assertions enabled to certify the tables"
         )
-    schemes, reports = generate()
-    write_header(schemes, HERE / "scheme_tables.h")
-    (HERE / "scheme_certificate.json").write_text(
-        json.dumps(reports, indent=2) + "\n"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--k", type=int, default=225, help="Dot-product length"
     )
+    parser.add_argument(
+        "--header", type=Path, default=HERE / "scheme_tables.h"
+    )
+    parser.add_argument(
+        "--certificate", type=Path, default=HERE / "scheme_certificate.json"
+    )
+    args = parser.parse_args()
+    if not 1 <= args.k <= 8192:
+        parser.error("k must be in [1, 8192]")
+    schemes, reports = generate(args.k)
+    write_header(schemes, args.header)
+    args.certificate.write_text(json.dumps(reports, indent=2) + "\n")
     for fmt, r in reports.items():
         print(
             fmt,
