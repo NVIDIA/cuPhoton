@@ -45,24 +45,26 @@ python -m pip install "cuphoton[gpu,catalog]==0.2.2"
 ```
 
 Add the `dragon` extra (Python 3.12 or 3.13) or the `mpi` extra for those executors.
-Check out the example at the tag of the installed version. Reuse a directory only
-when its origin and tag pass the `ok` test.
+Every later block runs code from the example. Fetch it at the release tag of the
+installed version, from the URL below as written, into a new directory. Never reuse
+an older checkout, build the URL from user input, or turn off TLS certificate
+verification.
 
 ```bash
 VERSION=$(python -c "import importlib.metadata as m; print(m.version('cuphoton'))")
 URL=https://github.com/NVIDIA/cuPhoton
-export SRC="$PWD/cuPhoton-v$VERSION"
-ok() { [ "$(git -C "$SRC" remote get-url origin 2>/dev/null)" = "$URL" ] &&
-       [ "$(git -C "$SRC" describe --tags --exact-match --dirty 2>/dev/null)" = "v$VERSION" ]; }
-[ -e "$SRC" ] && ! ok && SRC=$(mktemp -d "$PWD/cuPhoton-src.XXXXXX")   # never reuse an unverified tree
-ok || git clone --depth 1 --branch "v$VERSION" "$URL" "$SRC"
+SRC=$(mktemp -d "$PWD/cuPhoton-v$VERSION.XXXXXX") &&
+git -C "$SRC" init -q &&
+git -C "$SRC" fetch --quiet --depth 1 "$URL" "refs/tags/v$VERSION" &&
+git -C "$SRC" checkout --quiet --detach FETCH_HEAD &&
+export SRC && git -C "$SRC" rev-parse HEAD   # the release commit, for the report
 python -m pip install -e "$SRC/examples/transient-chain"   # optional, launch.py finds the package itself
 [ -e chain.yaml ] || cp "$SRC/examples/transient-chain/config-generic.yaml" chain.yaml
 ```
 
-Run every later block from this directory. It holds `chain.yaml`, `selections.json`
-and the output directory `out/`. In a new shell, run this block again to set `SRC`.
-It reuses a verified checkout and keeps an existing `chain.yaml`.
+Run every later block from this directory, in this shell. It holds `chain.yaml`,
+`selections.json` and the output directory `out/`. A new shell has no `SRC`. Run this
+block again there. It fetches a new checkout and keeps an existing `chain.yaml`.
 
 ## Describe the files to the generic adapter
 
@@ -123,13 +125,19 @@ target and reference pair, starting with the first. Set `SELECTION_INDEX` to the
 zero-based index of another pair to check its HDUs, masks, variance and WCS.
 Check a representative pair for each distinct file layout and grid.
 
+The chain takes each mask and variance plane as registered with its image and never
+reads the plane's own WCS. The loop prints the HDU each plane resolved to. It stops
+when a plane has another shape, or its celestial WCS puts the center or a corner
+more than 0.01 pixel off. A plane without a celestial WCS passes on shape alone.
+
 ```python
 import json, os, sys
 from pathlib import Path
 import numpy as np
+from astropy.wcs import WCS
 sys.path.insert(0, os.environ["SRC"] + "/examples/transient-chain")  # not needed once installed
 from transient_chain.config import load_config
-from transient_chain.fitsio import PlaneReader
+from transient_chain.fitsio import PlaneReader, hdu_index, inspect_plane
 from transient_chain.surveys import make_adapter
 from transient_chain.workload import prepare_workload
 
@@ -140,6 +148,33 @@ adapter = make_adapter(cfg["survey"])
 index = int(os.environ.get("SELECTION_INDEX", "0"))
 entry = json.loads(Path("selections.json").read_text())["selections"][index]
 print("Checking selection", index, entry)
+
+def plane(p, kind):  # one plane's header, resolved as the generic adapter resolves it
+    hdu, key = p[f"{kind}_hdu"], p.get(f"{kind}_path_key")
+    if kind != "image" and (hdu is None and not key or p.get(f"{kind}_kind") == "none"):
+        return None
+    path = entry[key or p["path_key"]]
+    return inspect_plane(path, hdu_index(path, hdu))
+
+for role in ("target", "template") if adapter.name == "generic" else ():
+    p = getattr(adapter, f"{role}_p")
+    image = plane(p, "image")
+    ny, nx = image.shape
+    x = np.array([0, nx - 1, 0, nx - 1, (nx - 1) / 2])
+    y = np.array([0, 0, ny - 1, ny - 1, (ny - 1) / 2])
+    for kind in ("image", "mask", "variance"):
+        aux = plane(p, kind)
+        if aux is None:
+            continue
+        print(role, kind, aux.path.name, "HDU", aux.hdu, aux.header.get("EXTNAME"),
+              aux.header.get("EXTVER"), aux.shape)
+        if aux.shape != image.shape:
+            raise ValueError(f"{role} {kind} has shape {aux.shape}, its image {image.shape}")
+        ours, theirs = WCS(image.header), WCS(aux.header)
+        if ours.has_celestial and theirs.has_celestial:
+            ax, ay = theirs.celestial.world_to_pixel(ours.celestial.pixel_to_world(x, y))
+            if not np.all(np.hypot(ax - x, ay - y) <= 0.01):
+                raise ValueError(f"{role} {kind} is more than 0.01 pixel off its image's grid")
 reader = PlaneReader("astropy", device=False)
 target = adapter.load_target(entry, reader)
 provider = adapter.template(entry, target, reader,
@@ -154,8 +189,9 @@ if provider.has_variance:
 ```
 
 `load_config` rejects unknown blocks and keys and stops at the first problem.
-`make_adapter` rejects unknown `survey.params` keys. `prepare_workload` reports every
-entry with a missing key or file. The third argument is the checkpoint directory.
+`make_adapter` rejects unknown `survey.params` keys. `prepare_workload` counts every
+entry with a missing key or file and lists the first ten. The third argument is the
+checkpoint directory.
 None of the three checks the values in `survey.params`. A wrong `variance_kind`,
 `mask_policy` or `EXTNAME` fails only in the loader calls after them, and only when
 that plane is read. Before spending GPU time, confirm that:
@@ -176,7 +212,11 @@ term is active. It is defined only where the reference maps to the target by a s
 A reference that is rotated or has another pixel scale then gets NaN for every
 `<q>_err`, `uq_valid` false, and counts under `uq.undefined_factor` and
 `uq.rotated_grid`. Fluxes and positions are still written. Without a PSF width,
-`uq.excluded` records `corr: no PSF width` and the errors are fit-only.
+`uq.excluded` records `corr: no PSF width` and the errors are fit-only. The CPU check
+reads the header mapping alone. On the GPU the star refinement composes its fitted
+affine with it (`diagnostics.align.refine.affine.A` in `summary.json`). A fitted
+matrix more than 0.001 from the identity, as when a header's pixel scale is off,
+gives the same NaN error bars and `uq.rotated_grid` count.
 
 When `is_translation` is false and both variance planes exist, do not choose for the
 user. List these options with their costs and ask. If you cannot ask, keep the
@@ -278,29 +318,11 @@ and say the chain did not run. Then report, in this order:
 4. Every NaN, false flag or fit-only error with its cause. Never fill or drop those
    rows.
 
-## Troubleshooting
+## Troubleshooting and checks
 
-| Message | Fix |
-| --- | --- |
-| `ModuleNotFoundError: No module named 'torch'` or `'cupy'` at launch | the host has no GPU stack. Install the `gpu` extra on a GPU host |
-| `config block 'uq' has unknown keys ['enable']` | misspelled key in the file or in `--set`. The message lists the valid keys |
-| `survey.params.target has unknown keys [...]` | misspelled adapter key |
-| `selection 0 lacks keys [...]` | the entry misses a key the block names |
-| `selection 0 (C07-v412): 1 input file(s) not found, first: ...` | wrong or relative path |
-| `--only [...] matched nothing` | use `CCD` or `CCD/EXPOSURE`, in the case the selections file uses |
-| `--checkpoint-dir ...: no checkpoint.pt inside` | point at the folder that holds `checkpoint.pt` |
-| `checkpoint image_size ... != stamps.stamp_size ...` | set `stamps.stamp_size` to the checkpoint's size |
-| `mask header lacks MP_ plane cards` | use `strict` or `{bits: N}` |
-
-## Check a finished run
-
-```bash
-python "$SRC/examples/transient-chain/compare_catalogs.py" --ours out/catalog.parquet --reference reference.csv --out report.json
-python "$SRC/examples/transient-chain/repeat_catalogs.py" out/items/*/catalog.parquet --out repeat.json
-```
-
-The first matches candidates to a reference catalog within 1.5 px. The second links
-one detector's detections across repeated exposures and tests the error bars. Refer
-to the [transient chain guide](https://github.com/NVIDIA/cuPhoton/blob/v0.2.2/docs/guide/transient-chain.qmd)
+[references/OUTPUTS.md](references/OUTPUTS.md) lists the launcher's messages with
+their fixes, and the two scripts that check a finished run against a reference
+catalog or across repeated exposures. Refer to the
+[transient chain guide](https://github.com/NVIDIA/cuPhoton/blob/v0.2.2/docs/guide/transient-chain.qmd)
 and the [example README](https://github.com/NVIDIA/cuPhoton/blob/v0.2.2/examples/transient-chain/README.md)
 for every key, column and known issue.

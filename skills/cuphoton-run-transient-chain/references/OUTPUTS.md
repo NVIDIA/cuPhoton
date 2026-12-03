@@ -14,9 +14,9 @@ pairs. Meanings follow the example README.
 | --- | --- |
 | `items/<item>/catalog.parquet` | the item's candidates, 93 columns with the generic adapter and no extra keys |
 | `items/<item>/summary.json` | the item's provenance and diagnostics (next table) |
-| `catalog.parquet` | the rows of all successful items |
+| `catalog.parquet` | the rows of all successful items. Absent when no item succeeded |
 | `summary.json` | run level: `executor`, `records`, `finalize` (`candidates`, `items`, `failed`), `setup_sec`, `wall_sec`, `worker` |
-| `records/<item>.json`, `workers/` | the executor's per-item and per-worker records |
+| `records/<item>.json`, `workers/` | the executor's per-item and per-worker records. A failed item has its `error` here and no `items/<item>/` directory |
 
 Every item writes the same columns, also with zero candidates. In an empty item the
 string columns (`candidate_id`, `fit_model`, `exposure_id`, `ccd_id`, `band`,
@@ -32,7 +32,7 @@ Merge per-item files with `pandas.concat`, or read the merged `catalog.parquet`.
 | `diagnostics.read.receipts` | per file: `path`, `reader` that ran, `requested_reader`, `fallback_reason`, `location`, `hdus`, `decoded_bytes` |
 | `diagnostics.read.has_mask`, `has_variance` | which target planes were found |
 | `diagnostics.align.footprint_fraction` | finite fraction of the reference on the target grid |
-| `diagnostics.align.refine` | `mode` (`affine`, `shift`, `off`, `template not refinable`), `matches_after`, star residuals, and `misalignment` with its `reason` when there is no model |
+| `diagnostics.align.refine` | `mode` (`affine`, `shift`, `skipped`, `off`, `template not refinable`), `matches_after`, star residuals, and `misalignment` with its `reason` when there is no model. `skipped` means fewer than `align.min_shift_matches` stars matched. It records `matches_before`, `stars_visit` and `stars_template` only, and no PSF width is measured |
 | `diagnostics.detect` | `hotspots`, `candidates`, `edge_margin_px` (half of `stamps.stamp_size`) |
 | `psf_sigma_px`, `psf_sigma_source` | PSF width used, from `stars` or `config`, or null when neither exists. With null no forced photometry ran |
 | `template_variance` | whether the reference had a variance plane |
@@ -43,6 +43,8 @@ Merge per-item files with `pandas.concat`, or read the merged `catalog.parquet`.
 | `uq.sensitivity_capped`, `uq.corr_measured`, `uq.center_reach_exceeded`, `uq.correlation`, `uq.kernel_mismatch`, `uq.kernel_fit_form`, `uq.window_px`, `uq.center_window_px`, `uq.max_lobe_reach_px` | the rest of the error budget's record. `cuphoton-propagate-uncertainty` explains it |
 | `checkpoint_sha256`, `inference_policy` | null when no checkpoint was given |
 | `transfers` | bytes copied to the host, and `intermediate_files: 0` |
+| `schema`, `config_sha256`, `reader_policy`, `catalog`, `wall_sec`, `timings_detail_sec`, `hostname`, `pid`, `gpu` | provenance: the result schema name, the digest of the chain parameters, the `io.reader` setting, the catalog path, the item's wall time, timings outside the stage list (empty without a checkpoint), and the host, process and GPU that ran the item |
+| `diagnostics.read.shape`, `image_dtype`, `mask_bits`, `diagnostics.align.xcorr_visit_minus_template_px`, `star_finder`, `template_refinable`, `template_variance`, `template_coverage_max`, `diagnostics.detect.threshold_sigma`, `min_pixels`, `diagnostics.mask`, `diagnostics.xpois`, `diagnostics.stamps` | the remaining diagnostics: the target's shape, pixel type and resolved mask bits, the cross-correlation offset and reference properties, the detection settings, the bad-pixel fractions of both images, the kernel fit's `chi2`, `dof`, `kernel_sum` and `robust_sigma`, and the count of replaced noise factors |
 
 `uq` is null for an item with no candidates. With `uq.enabled=false` it holds only
 `terms` (`[fit]`), `excluded` (empty), `disabled` and the four `single_*` keys.
@@ -83,3 +85,27 @@ Merge per-item files with `pandas.concat`, or read the merged `catalog.parquet`.
 A row with 32 set and 64 clear is a brightening single source. A row with 64 set and
 32 clear is a fading one. Other bits can be set as well. With both 32 and 64 set, the
 row keeps its dipole values and needs inspection.
+
+## Messages and fixes
+
+| Message | Fix |
+| --- | --- |
+| `ModuleNotFoundError: No module named 'torch'` or `'cupy'` at launch | the host has no GPU stack. Install the `gpu` extra on a GPU host |
+| `config block 'uq' has unknown keys ['enable']` | misspelled key in the file or in `--set`. The message lists the valid keys |
+| `survey.params.target has unknown keys [...]` | misspelled adapter key |
+| `selection 0 lacks keys [...]` | the entry misses a key the block names |
+| `selection 0 (C07-v412): 1 input file(s) not found, first: ...` | wrong or relative path |
+| `--only [...] matched nothing` | use `CCD` or `CCD/EXPOSURE`, in the case the selections file uses |
+| `--checkpoint-dir ...: no checkpoint.pt inside` | point at the folder that holds `checkpoint.pt` |
+| `checkpoint image_size ... != stamps.stamp_size ...` | set `stamps.stamp_size` to the checkpoint's size |
+| `mask header lacks MP_ plane cards` | use `strict` or `{bits: N}` |
+
+## Check a finished run
+
+```bash
+python "$SRC/examples/transient-chain/compare_catalogs.py" --ours out/catalog.parquet --reference reference.csv --out report.json
+python "$SRC/examples/transient-chain/repeat_catalogs.py" out/items/*/catalog.parquet --out repeat.json
+```
+
+The first matches candidates to a reference catalog within 1.5 px. The second links
+one detector's detections across repeated exposures and tests the error bars.

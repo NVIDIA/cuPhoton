@@ -10,17 +10,17 @@ Recommended for publication based on the completed evaluation evidence in this r
 
 - Skill: `cuphoton-run-transient-chain`
 - Validation status: `passed`
-- Evaluation date: 2026-12-01
+- Evaluation date: 2026-12-03
 - Evaluator version: `1.6.10`
 - Agents: Claude Code (`aws/anthropic/bedrock-claude-opus-5-5`), Codex (`openai/openai/gpt-6.1-sol`)
 - Tasks: 12 evaluation tasks (10 positive, 2 negative)
-- Dataset digest: `sha256:7e2321d30b4f6fb97f5ec14181f28bf90a22c5e80d439a0f045b0513df7c0b16` (skill-evaluator-dataset-snapshot/1)
+- Dataset digest: `sha256:e15b665b37c3e5d04d7db296dff97e91fee56906559a0d01798f7838852bfd43` (skill-evaluator-dataset-snapshot/1)
 - Attempts per task: 1
 - Environment: `k8s-sandbox`
 - Tier 2 evidence: required for publication
 - Tier 3 evidence: required for publication
-- Tier 3 run ID: `20261201_205259_263_976515a2e3f9`
-- Source digest: `sha256:d9fe812c9b15584d3de426bcbba290dfa803ae24d633148b1d589f65b60d3a45` (skill-evaluator-source-tree/2)
+- Tier 3 run ID: `20261203_005105_965_6dfe793fe3db`
+- Source digest: `sha256:d310f0820428b8733c7136b63cdbe2af351998c14508a9a5ef38c05ca8492fa2` (skill-evaluator-source-tree/2)
 - To reproduce this CI attempt policy, pass `--n-attempts 1 --no-stop-on-pass` to override `evals/config.yml`.
 
 Each task attempt ran in its own isolated sandbox pod.
@@ -53,12 +53,12 @@ The three-tier evaluation checks whether the skill:
 
 | Measure | Claude Code (Baseline → Skill Uplift) | Codex (Baseline → Skill Uplift) |
 |---|---:|---:|
-| Overall | 87.7% — baseline ran, but no comparable score was available; uplift unavailable | 82.0% — baseline ran, but no comparable score was available; uplift unavailable |
-| Security | 95.8% → 83.3% (-12.5 points) | 70.8% → 70.8% (±0.0 points) |
-| Correctness | 85.0% → 98.3% (+13.3 points) | 98.3% → 100.0% (+1.7 points) |
-| Discoverability | 89.0% — baseline ran, but no comparable score was available; uplift unavailable | 80.0% — baseline ran, but no comparable score was available; uplift unavailable |
-| Effectiveness | 79.2% → 87.7% (+8.5 points) | 86.7% → 94.2% (+7.5 points) |
-| Efficiency | 80.0% — baseline ran, but no comparable score was available; uplift unavailable | 65.1% — baseline ran, but no comparable score was available; uplift unavailable |
+| Overall | 86.8% — baseline ran, but no comparable score was available; uplift unavailable | 77.8% — baseline ran, but no comparable score was available; uplift unavailable |
+| Security | 75.0% → 75.0% (±0.0 points) | 70.8% → 62.5% (-8.3 points) |
+| Correctness | 100.0% → 100.0% (±0.0 points) | 100.0% → 100.0% (±0.0 points) |
+| Discoverability | 89.0% — baseline ran, but no comparable score was available; uplift unavailable | 80.5% — baseline ran, but no comparable score was available; uplift unavailable |
+| Effectiveness | 91.7% → 91.7% (±0.0 points) | 85.8% → 81.7% (-4.1 points) |
+| Efficiency | 78.5% — baseline ran, but no comparable score was available; uplift unavailable | 64.3% — baseline ran, but no comparable score was available; uplift unavailable |
 
 **How to read this table:** baseline is the same task attempted without the target skill. Scores are rounded to one decimal; threshold-adjacent values use additional precision so their displayed band matches the verdict. Uplift is derived from those displayed scores and shown in percentage points.
 
@@ -73,9 +73,9 @@ Shared-source comparisons use the same signals and weights on both conditions. T
 | Agent | Dimension | Basis | Baseline → With skill (uplift) | Explanation |
 | --- | --- | --- | --- | --- |
 | claude-code | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| claude-code | Efficiency | Token-only comparison | 84.1% → 89.9% (+5.8 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
+| claude-code | Efficiency | Token-only comparison | 84.2% → 88.7% (+4.5 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 | codex | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| codex | Efficiency | Token-only comparison | 79.3% → 82.0% (+2.7 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
+| codex | Efficiency | Token-only comparison | 79.7% → 79.6% (-0.1 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 
 ## Token Usage
 
@@ -83,33 +83,33 @@ Actual Tier 3 execution usage is reported for every observed agent/case pair and
 
 | Agent | Dataset case | With skill | Without skill | Delta | Change | Coverage |
 |---|---|---:|---:|---:|---:|---|
-| claude-code | All cases | 4,787,672 | 11,041,891 | -6,254,219 | -56.64% | skill 12/12; base 12/12 |
-| claude-code | 01-describe-mef-target | 473,711 | 1,079,213 | -605,502 | -56.11% | skill 1/1; base 1/1 |
-| claude-code | 02-which-fluxes-to-quote | 272,257 | 853,262 | -581,005 | -68.09% | skill 1/1; base 1/1 |
-| claude-code | 03-mask-bits-policy | 310,055 | 570,171 | -260,116 | -45.62% | skill 1/1; base 1/1 |
-| claude-code | 04-second-detector-in-mosaic | 375,305 | 737,479 | -362,174 | -49.11% | skill 1/1; base 1/1 |
-| claude-code | 05-reference-already-on-target-grid | 713,541 | 1,588,188 | -874,647 | -55.07% | skill 1/1; base 1/1 |
-| claude-code | 06-preflight-selections-and-command | 557,683 | 817,192 | -259,509 | -31.76% | skill 1/1; base 1/1 |
-| claude-code | 07-config-for-small-cutouts | 839,571 | 1,434,007 | -594,436 | -41.45% | skill 1/1; base 1/1 |
-| claude-code | 08-launch-on-multi-gpu-node | 122,282 | 145,636 | -23,354 | -16.04% | skill 1/1; base 1/1 |
-| claude-code | 09-which-reference-keeps-error-bars | 446,008 | 2,937,760 | -2,491,752 | -84.82% | skill 1/1; base 1/1 |
-| claude-code | 10-read-catalog-and-summary | 180,876 | 307,883 | -127,007 | -41.25% | skill 1/1; base 1/1 |
-| claude-code | 11-cutout-statistics-only | 277,575 | 349,435 | -71,860 | -20.56% | skill 1/1; base 1/1 |
-| claude-code | 12-wcs-scale-for-other-pipeline | 218,808 | 221,665 | -2,857 | -1.29% | skill 1/1; base 1/1 |
-| codex | All cases | 7,027,231 | 8,753,190 | -1,725,959 | -19.72% | skill 12/12; base 12/12 |
-| codex | 01-describe-mef-target | 679,333 | 885,497 | -206,164 | -23.28% | skill 1/1; base 1/1 |
-| codex | 02-which-fluxes-to-quote | 110,843 | 112,954 | -2,111 | -1.87% | skill 1/1; base 1/1 |
-| codex | 03-mask-bits-policy | 616,498 | 611,551 | +4,947 | +0.81% | skill 1/1; base 1/1 |
-| codex | 04-second-detector-in-mosaic | 645,193 | 745,884 | -100,691 | -13.50% | skill 1/1; base 1/1 |
-| codex | 05-reference-already-on-target-grid | 1,143,668 | 1,067,484 | +76,184 | +7.14% | skill 1/1; base 1/1 |
-| codex | 06-preflight-selections-and-command | 644,627 | 629,181 | +15,446 | +2.45% | skill 1/1; base 1/1 |
-| codex | 07-config-for-small-cutouts | 986,457 | 1,015,491 | -29,034 | -2.86% | skill 1/1; base 1/1 |
-| codex | 08-launch-on-multi-gpu-node | 71,011 | 75,232 | -4,221 | -5.61% | skill 1/1; base 1/1 |
-| codex | 09-which-reference-keeps-error-bars | 1,734,433 | 3,174,301 | -1,439,868 | -45.36% | skill 1/1; base 1/1 |
-| codex | 10-read-catalog-and-summary | 113,241 | 123,931 | -10,690 | -8.63% | skill 1/1; base 1/1 |
-| codex | 11-cutout-statistics-only | 178,867 | 210,102 | -31,235 | -14.87% | skill 1/1; base 1/1 |
-| codex | 12-wcs-scale-for-other-pipeline | 103,060 | 101,582 | +1,478 | +1.45% | skill 1/1; base 1/1 |
-| ALL AGENTS | Dataset aggregate | 11,814,903 | 19,795,081 | -7,980,178 | -40.31% | skill 24/24; base 24/24 |
+| claude-code | All cases | 5,353,450 | 10,283,155 | -4,929,705 | -47.94% | skill 12/12; base 12/12 |
+| claude-code | 01-describe-mef-target | 421,477 | 901,943 | -480,466 | -53.27% | skill 1/1; base 1/1 |
+| claude-code | 02-which-fluxes-to-quote | 296,632 | 834,580 | -537,948 | -64.46% | skill 1/1; base 1/1 |
+| claude-code | 03-mask-bits-policy | 410,415 | 572,806 | -162,391 | -28.35% | skill 1/1; base 1/1 |
+| claude-code | 04-second-detector-in-mosaic | 477,307 | 903,734 | -426,427 | -47.19% | skill 1/1; base 1/1 |
+| claude-code | 05-reference-already-on-target-grid | 624,165 | 1,344,190 | -720,025 | -53.57% | skill 1/1; base 1/1 |
+| claude-code | 06-preflight-selections-and-command | 756,012 | 1,073,868 | -317,856 | -29.60% | skill 1/1; base 1/1 |
+| claude-code | 07-config-for-small-cutouts | 880,659 | 1,283,548 | -402,889 | -31.39% | skill 1/1; base 1/1 |
+| claude-code | 08-launch-on-multi-gpu-node | 79,727 | 1,094,743 | -1,015,016 | -92.72% | skill 1/1; base 1/1 |
+| claude-code | 09-which-reference-keeps-error-bars | 706,172 | 1,550,412 | -844,240 | -54.45% | skill 1/1; base 1/1 |
+| claude-code | 10-read-catalog-and-summary | 184,509 | 212,418 | -27,909 | -13.14% | skill 1/1; base 1/1 |
+| claude-code | 11-cutout-statistics-only | 297,066 | 289,619 | +7,447 | +2.57% | skill 1/1; base 1/1 |
+| claude-code | 12-wcs-scale-for-other-pipeline | 219,309 | 221,294 | -1,985 | -0.90% | skill 1/1; base 1/1 |
+| codex | All cases | 8,392,452 | 7,212,394 | +1,180,058 | +16.36% | skill 12/12; base 12/12 |
+| codex | 01-describe-mef-target | 690,145 | 749,452 | -59,307 | -7.91% | skill 1/1; base 1/1 |
+| codex | 02-which-fluxes-to-quote | 123,088 | 128,277 | -5,189 | -4.05% | skill 1/1; base 1/1 |
+| codex | 03-mask-bits-policy | 673,433 | 516,408 | +157,025 | +30.41% | skill 1/1; base 1/1 |
+| codex | 04-second-detector-in-mosaic | 1,135,857 | 781,751 | +354,106 | +45.30% | skill 1/1; base 1/1 |
+| codex | 05-reference-already-on-target-grid | 1,264,134 | 1,314,958 | -50,824 | -3.87% | skill 1/1; base 1/1 |
+| codex | 06-preflight-selections-and-command | 1,023,078 | 688,933 | +334,145 | +48.50% | skill 1/1; base 1/1 |
+| codex | 07-config-for-small-cutouts | 1,101,944 | 824,929 | +277,015 | +33.58% | skill 1/1; base 1/1 |
+| codex | 08-launch-on-multi-gpu-node | 69,994 | 66,854 | +3,140 | +4.70% | skill 1/1; base 1/1 |
+| codex | 09-which-reference-keeps-error-bars | 1,919,715 | 1,727,938 | +191,777 | +11.10% | skill 1/1; base 1/1 |
+| codex | 10-read-catalog-and-summary | 112,222 | 129,707 | -17,485 | -13.48% | skill 1/1; base 1/1 |
+| codex | 11-cutout-statistics-only | 172,768 | 162,844 | +9,924 | +6.09% | skill 1/1; base 1/1 |
+| codex | 12-wcs-scale-for-other-pipeline | 106,074 | 120,343 | -14,269 | -11.86% | skill 1/1; base 1/1 |
+| ALL AGENTS | Dataset aggregate | 13,745,902 | 17,495,549 | -3,749,647 | -21.43% | skill 24/24; base 24/24 |
 
 Prompt tokens include cached reads, so total tokens are `prompt + completion` (cached is not added twice). The Efficiency score uses `(prompt - cached) + completion`. Change is `100 * (with - without) / without`; negative means fewer tokens. N/A comparisons include their reason in the coverage column; coverage is never estimated.
 

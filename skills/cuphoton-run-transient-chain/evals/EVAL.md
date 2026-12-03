@@ -2,7 +2,7 @@
 
 Developer notes for the Tier 3 dataset in `evals.json`: 10 positive cases and
 2 negative cases, all solvable on a CPU-only host with
-`cuphoton[catalog]==0.2.2` and a clone of the cuPhoton source at tag `v0.2.2`
+`cuphoton[catalog]==0.2.2` and a checkout of the cuPhoton source at release tag `v0.2.2`
 (the transient-chain example is not in the wheel; prompts say so).
 
 ## Questions
@@ -327,6 +327,61 @@ cu-1-S1-00000 dipole 0 True 76.066 23.083 0.145 0.138 11865.4 118.1 111.8 2705.0
 cu-1-S1-00001 dipole 101 False 75.963 174.753 None None 4035.5 72.8 69.8 4046.8 150.003996 2.003012 None False
 ```
 
+The plane check of the CPU block of `SKILL.md`, run as written on three inputs:
+detector 2 of the mosaic with its variance and mask left as names, a variance
+plane of another shape, and a variance file whose WCS is shifted five pixels.
+The lines are what the loop printed for the target, then the exit status and
+the last line of the error. The first input passes, and its lines show detector
+1's mask and variance under detector 2's image:
+
+```python
+from astropy.io import fits
+
+SECTION = Path("SKILL.md").read_text().split("## Check the inputs on a CPU")[1]
+FENCE = "`" * 3
+BLOCK = SECTION.split(FENCE + "python\n")[1].split(FENCE)[0]
+
+
+def preflight(params, entry):
+    cfg = copy.deepcopy(GENERIC)
+    cfg["survey"]["params"] = params
+    (TMP / "chain.yaml").write_text(yaml.safe_dump(cfg))
+    (TMP / "selections.json").write_text(json.dumps({"selections": [entry]}))
+    run = subprocess.run([sys.executable, "-c", BLOCK], cwd=TMP, capture_output=True, text=True)
+    for line in run.stdout.splitlines():
+        if line.startswith("target"):
+            print(line)
+    print(run.returncode, run.stderr.strip().splitlines()[-1] if run.returncode else "passed")
+
+
+p04["target"].update(image_hdu=4, variance_hdu="VAR", mask_hdu="DQ")
+preflight(p04, e04)
+with fits.open(F / "sci_0412_c07.fits") as hdus:
+    variance, header = hdus["VAR"].data, hdus["SCI"].header.copy()
+del header["EXTNAME"]
+fits.writeto(TMP / "var_binned.fits", variance[::2, ::2], overwrite=True)
+header["CRPIX1"] += 5
+header["CRPIX2"] += 5
+fits.writeto(TMP / "var_shifted.fits", variance, header, overwrite=True)
+for name in ("var_binned.fits", "var_shifted.fits"):
+    p = copy.deepcopy(p01)
+    p["target"] = {"path_key": "image", "image_hdu": "SCI", "variance_path_key": "variance"}
+    preflight(p, dict(e01, variance=str(TMP / name)))
+```
+
+```text
+target image mosaic_0733.fits HDU 4 SCI 2 (64, 64)
+target mask mosaic_0733.fits HDU 3 DQ 1 (64, 64)
+target variance mosaic_0733.fits HDU 2 VAR 1 (64, 64)
+0 passed
+target image sci_0412_c07.fits HDU 1 SCI None (96, 96)
+target variance var_binned.fits HDU 0 None None (48, 48)
+1 ValueError: target variance has shape (48, 48), its image (96, 96)
+target image sci_0412_c07.fits HDU 1 SCI None (96, 96)
+target variance var_shifted.fits HDU 0 None None (96, 96)
+1 ValueError: target variance is more than 0.01 pixel off its image's grid
+```
+
 Case 08 has no fixture and its command needs a multi-GPU node with Dragon. A
 reader can check that the launcher's argument parser accepts the flags of the
 expected command, that `--name` can be omitted, and that the override gives the
@@ -401,15 +456,28 @@ All runs used the `local` executor of 0.2.2 on one workstation GPU.
   term.
 - Case 08 was not run. The Dragon command and the checkpoint rules are taken
   from the 0.2.2 guide, the example README and `worker.py`.
+- Planes that are not registered. On the guide's sample pair a target variance
+  plane binned to (128, 128) failed the item with `operands could not be
+  broadcast together with shapes (256, 256) (128, 128)`. A variance plane
+  shifted five pixels ran and gave flux errors of 63.5 and 57.9 where the
+  registered plane gave 118.1 and 72.8. The CPU block stops on both.
+- The refinement's affine. A reference whose header gives the target's pixel
+  scale while its pixels are 0.3 percent larger passed the CPU check with
+  `is_translation` true. The run fitted an affine with 0.9969 and 0.9971 on the
+  diagonal and gave NaN error bars with `uq.rotated_grid: 2`.
 
 ### Statements in SKILL.md
 
 Verified by execution with 0.2.2: every command block except the `dragon` and
 `mpi` launch commands, run in order from one directory, with the checkout block
-also run against a directory at tag `v0.2.1`, a modified tree and a directory
-that is not a checkout; the CPU check block with and without a reference
+run in two directories, which gave two new checkouts of the same commit,
+`d2bdf65141bee06379e6f8c01d6351a2ee1a9a39`, and against a remote that has a
+branch and a tag named `v0.2.2`, where it took the tag; the CPU check block with
+and without a reference
 variance plane; every `load_config`, adapter and `prepare_workload` message in
-the troubleshooting table except the checkpoint size message; the `local`
+the messages table of `references/OUTPUTS.md` except the checkpoint size message; the plane check
+of the CPU block with a plane of another shape and a plane shifted five pixels;
+the `local`
 launch, `compare_catalogs.py` and `repeat_catalogs.py`; the output file layout,
 the catalog columns and summary keys; the edge margin of `stamps.stamp_size`;
 NaN `psf_flux` without a target variance plane; the one-lobe `psf_flux` with a
@@ -445,6 +513,6 @@ Differences between the 0.2.2 docs and what ran:
 ### Known limits
 
 - CPU only, pinned to cuPhoton 0.2.2 and the `v0.2.2` source tag. Cases need
-  public network access to clone the tag (about 19 MB).
+  public network access to fetch the tag (about 19 MB).
 - The values of cases 02 and 10 depend on the captured runs and are not
   regenerated.
