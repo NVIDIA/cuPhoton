@@ -26,7 +26,7 @@ images and preserves their original HDU numbers even when it skips tables,
 cubes, or an empty primary HDU.
 
 ```python
-from cuphoton.core.fits_io import inspect_fits_images, read_fits_images
+from cuphoton.core.fits_io import inspect_fits_images
 
 path = "exposure.fits"
 planes = inspect_fits_images(path)
@@ -47,9 +47,14 @@ show the candidates and ask which one to use.
 For example, after identifying `SCI` and `DQ` version 2 on the same pixel
 grid, read rows 4–11 and columns 9–20. Adapt the selectors and bounds to the
 inventory. A section uses zero-based, stop-exclusive, unit-step slices in
-`(y, x)` order and must fit every selected plane.
+`(y, x)` order and must fit every selected plane. The example rejects a
+quality plane whose shape or linear WCS cards differ from the science plane.
+For a quality plane without WCS cards, confirm from the instrument
+documentation that it shares the science pixel grid.
 
 ```python
+from cuphoton.core.fits_io import read_fits_images
+
 def select(name, version):
     matches = [p for p in planes if p.header.get("EXTNAME") == name
                and p.header.get("EXTVER", 1) == version]
@@ -58,6 +63,11 @@ def select(name, version):
     return matches[0]
 
 sci, dq = select("SCI", 2), select("DQ", 2)
+if dq.shape != sci.shape:
+    raise ValueError("DQ and SCI have different shapes")
+for key in ("CRPIX1", "CRPIX2", "CRVAL1", "CRVAL2", "CD1_1", "CD1_2", "CD2_1", "CD2_2"):
+    if key in sci.header and key in dq.header and sci.header[key] != dq.header[key]:
+        raise ValueError(f"DQ and SCI differ in {key}")
 section = (slice(4, 12), slice(9, 21))
 result = read_fits_images(path, [sci.hdu, dq.hdu], section=section,
                           reader="auto", device=False)
@@ -87,7 +97,10 @@ can select Astropy for all planes under `auto`. Use the recorded reason.
 If one extension changes the reader for the whole request, read the
 candidate HDUs separately with the same section and compare their receipts.
 For eligible inputs, `reader="xdr"` requires GPU decoding. A failure after
-decoding starts propagates to the caller.
+decoding starts propagates to the caller. xDR does not check the gzip
+checksum of a compressed tile. A damaged tile can decode to wrong pixels
+without an error, while Astropy raises on it. Use `reader="astropy"` when
+file integrity is in doubt.
 
 `device=False` returns NumPy arrays even after xDR decoding.
 `device=True` returns CuPy arrays and requires a usable CUDA environment

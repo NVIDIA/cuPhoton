@@ -33,7 +33,7 @@ Developer notes for the Tier 3 dataset in `evals.json`: 10 positive cases and
 | Id | Probes | Shortcut that fails |
 | --- | --- | --- |
 | 01-inventory-image-hdus | Header inventory; original HDU numbers; table, cube and empty primary are skipped | HDU order is SCI 3, SCI 1, table, SCI 2, so EXTVER, file order and HDU index all disagree; DQ is uint32, not int32 |
-| 02-science-cutout-iraf-section | Chip found through `CCDNAME` and `EXTVER`; the IRAF section `[9:28,23:34]` turned into a (y, x) stop-exclusive section | Right mean 261.10. First SCI in the file 402.63; HDU index 2 107.90; section read as zero-based 260.79; numbers used as slices 262.41; stop left out 262.67; rows first 257.54 |
+| 02-science-cutout-iraf-section | Chip found through `CCDNAME` and `EXTVER`; the IRAF section `[9:28,23:34]` turned into a (y, x) stop-exclusive section | Right mean 261.10. First SCI in the file 402.63; HDU index 2 107.90; section read as zero-based 260.79; numbers used as slices 262.41; stop left out 262.67; rows first 257.54. Rows 21 to 32 also give 261.10 with the same maximum, so the case asks for the rows and columns read |
 | 03-uint32-quality-high-bit | DQ plane of one chip; integer quality dtype; bit 31 | Right counts 12, 26 and 3. A float32 cast gives 12, 23 and 0; the stored integers without BZERO give 228 for bit 31; the first DQ in the file gives 6, 14 and 0 |
 | 04-blank-quality-plane-float | Quality plane that reads as float32 because of `BLANK = -1`; both sides of one flag | Right split 151 set, 1990 clear, 99 null. An integer cast of the float plane gives 151 and 2089; the raw stored integers give 250 and 1990 |
 | 05-cutout-wcs-origin-shift | WCS origin shift for a stamp | The unshifted parent WCS is 4.7 arcsec off |
@@ -125,8 +125,9 @@ HDU 3: SRCCAT 36 rows, 6 columns
 HDU 8: PSFMODEL (3, 20, 28)
 ```
 
-Cases 02, 03 and 05, the stamp on chip C2. The last line is the unshifted
-origin that case 05 names as wrong:
+Cases 02, 03 and 05, the stamp on chip C2. The last three lines are origins
+that case 05 names as wrong: the unshifted parent, then the same stamp through
+the headers of the other two chips:
 
 ```bash
 python - <<'EOF'
@@ -163,6 +164,9 @@ print("stamp (0, 0):   RA %.6f Dec %.6f" % tuple(cut.all_pix2world(0, 0, 0)))
 print("parent (8, 22): RA %.6f Dec %.6f" % tuple(parent.all_pix2world(8, 22, 0)))
 print("brightest:      RA %.6f Dec %.6f" % tuple(cut.all_pix2world(col, row, 0)))
 print("parent (0, 0):  RA %.6f Dec %.6f" % tuple(parent.all_pix2world(0, 0, 0)))
+for other in (select("SCI", 3), select("SCI", 1)):
+    origin = tuple(WCS(other.header).slice(section).all_pix2world(0, 0, 0))
+    print("chip %s (0, 0):  RA %.6f Dec %.6f" % (other.header["CCDNAME"], *origin))
 EOF
 ```
 
@@ -176,11 +180,14 @@ stamp (0, 0):   RA 150.141008 Dec 2.199579
 parent (8, 22): RA 150.141008 Dec 2.199579
 brightest:      RA 150.141059 Dec 2.199999
 parent (0, 0):  RA 150.140782 Dec 2.198298
+chip C3 (0, 0):  RA 150.181011 Dec 2.200415
+chip C1 (0, 0):  RA 150.101084 Dec 2.200139
 ```
 
 The wrong values that the assertions of cases 02, 03 and 04 name, computed
-with plain Astropy. The three numbers per line in case 03 are the counts for
-bit 31, bit 0 and both:
+with plain Astropy. The last line of case 02 is a wrong window that keeps the
+right mean, so the case also asks for the rows and columns read. The three
+numbers per line in case 03 are the counts for bit 31, bit 0 and both:
 
 ```bash
 python - <<'EOF'
@@ -202,6 +209,7 @@ with fits.open("evals/files/mosaic_exp0412.fits") as hdul:
         "numbers used as slices": sci[23:34, 9:28],
         "stop left out": sci[22:33, 8:27],
         "rows first": sci[8:28, 22:34],
+        "one row low, rows 21 to 32": sci[21:33, 8:28],
     }
     for label, region in means.items():
         print(f"02 {label}: mean {region.mean(dtype='f8'):.2f}")
@@ -232,6 +240,7 @@ EOF
 02 numbers used as slices: mean 262.41
 02 stop left out: mean 262.67
 02 rows first: mean 257.54
+02 one row low, rows 21 to 32: mean 261.10
 03 float32 cast: (12, 23, 0)
 03 first DQ in the file: (6, 14, 0)
 03 DQ with EXTVER 1: (16, 13, 0)
@@ -305,7 +314,7 @@ def receipt(hdus, **options):
         return f"ValueError: {exc}"
     return meta["reader"], meta["requested_reader"], meta["fallback_reason"]
 
-for hdus in ([1], [4], [1, 3], [1, 4]):
+for hdus in ([1], [3], [4], [1, 3], [1, 4]):
     for options in ({}, {"reader": "auto"}, {"reader": "xdr"}):
         print(hdus, options, "->", receipt(hdus, **options))
 EOF
@@ -320,6 +329,9 @@ EOF
 [1] {} -> ('astropy', 'astropy', None)
 [1] {'reader': 'auto'} -> ('astropy', 'auto', 'xDR GPU dependencies or a CUDA device are unavailable')
 [1] {'reader': 'xdr'} -> ValueError: Cannot use xDR: xDR GPU dependencies or a CUDA device are unavailable
+[3] {} -> ('astropy', 'astropy', None)
+[3] {'reader': 'auto'} -> ('astropy', 'auto', 'FITS BSCALE/BZERO scaling requires Astropy')
+[3] {'reader': 'xdr'} -> ValueError: Cannot use xDR: FITS BSCALE/BZERO scaling requires Astropy
 [4] {} -> ('astropy', 'astropy', None)
 [4] {'reader': 'auto'} -> ('astropy', 'auto', 'quantized FITS images require Astropy')
 [4] {'reader': 'xdr'} -> ValueError: Cannot use xDR: quantized FITS images require Astropy
@@ -381,6 +393,7 @@ Case 10, the WCS with a table in another HDU:
 ```bash
 python - <<'EOF'
 import numpy as np
+from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.wcs import WCS
 from cuphoton.core.fits_io import inspect_fits_images, read_fits_images
@@ -400,6 +413,8 @@ with fits.open(path) as hdul:
 header_alone = WCS(sci.header).slice(section)
 print("with the lookup table: RA %.6f Dec %.6f" % tuple(with_table.all_pix2world(col, row, 0)))
 print("header alone:          RA %.6f Dec %.6f" % tuple(header_alone.all_pix2world(col, row, 0)))
+right, wrong = (SkyCoord(*w.all_pix2world(col, row, 0), unit="deg") for w in (with_table, header_alone))
+print("separation: %.2f arcsec" % right.separation(wrong).arcsec)
 EOF
 ```
 
@@ -410,6 +425,7 @@ D2IMDIS1 = LOOKUP
 (18, 20) brightest: stamp index (7, 9) full-frame row 21 column 15
 with the lookup table: RA 210.250501 Dec -11.499920
 header alone:          RA 210.250651 Dec -11.499973
+separation: 0.56 arcsec
 ```
 
 Case 11, the source table:
@@ -482,6 +498,7 @@ before any device is queried.
 - Case 09 accepts two exceptions for `device=True`: `ModuleNotFoundError: No module named 'cupy'` where CuPy is not installed, and `CUDARuntimeError: cudaErrorNoDevice` where CuPy is installed and no CUDA device is visible.
 - Case 10 rests on Astropy: in astropy 8.0.3, `WCS(header)` ignores a `D2IMDIS` lookup table without a warning, and `WCS(header, fobj=hdul)` applies it.
 - An unsigned plane stored through BZERO that also has an integer `BLANK` card cannot be read in 0.2.2. Every read raises `RuntimeError: FITS image shape or dtype changed during read`, because the inventory predicts the unsigned type and Astropy returns a float. Reproduced for `BITPIX` 16 and 32. No case depends on it.
+- xDR does not check the gzip checksum of a tile. The 0.2.2 xDR reference says that header validation does not verify payload integrity. With one bit flipped in a tile of `fpacked_exp0412.fits` (byte 6965), `reader="auto"` on a GPU host returned SCI pixel (6, 21) as 85.6 in place of 89.6 with no error, and Astropy raised `BadGzipFile: CRC check failed`. No case depends on it.
 
 ### SKILL.md discrepancies
 
