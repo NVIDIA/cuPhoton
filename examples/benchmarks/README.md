@@ -1,4 +1,16 @@
-# CPU source-separation benchmark
+# cuPhoton benchmarks
+
+## XPOIS FP64 experiments
+
+Measure complete constant-kernel fits, reference preparation, and ordered
+exposure throughput with the [native solver benchmark](xpois_ozaki/CONSTANT.md).
+The [Blackwell projection and sky calibration benchmarks](xpois_ozaki/README.md)
+compare native FP64, cuBLAS fixed-point emulation and the paper’s modular FP8
+and FP4 algorithms. The [PSF model search](xpois_ozaki/WIDTH_SEARCH.md)
+uses each projection to select among eight complete fits. See [results by workload and GPU](xpois_ozaki/RESULTS.md)
+for the scientific checks and adoption decisions.
+
+## CPU source-separation benchmark
 
 `benchmark_source_separation.py` checks the host greedy selection step on
 deterministic ranked coordinate populations. Run it in a quiet CPU window
@@ -34,7 +46,7 @@ the cap when enabled. This benchmark measures uncapped host selection scaling,
 not default end-to-end throughput, scoring, sorting or GPU execution. Existing
 selector tests cover additional fallback and scientific behavior.
 
-# Fresh-launch benchmark campaigns
+## Fresh-launch benchmark campaigns
 
 `run_campaign.py` runs existing local benchmark adapters in fresh processes.
 The caller prepares inputs, dependencies, GPU reservations and resource limits.
