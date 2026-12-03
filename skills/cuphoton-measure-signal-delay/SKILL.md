@@ -1,6 +1,6 @@
 ---
 name: cuphoton-measure-signal-delay
-description: Measure the signed sample delay between two sensor recordings on a shared time grid with cuPhoton xBeam. Use when a user wants to know which channel lags, whether gaps obscure the peak, or whether the delay changes during a recording.
+description: Measure the signed sample delay between two sensor recordings on a shared time grid with cuPhoton xBeam. Use when a user wants to know which channel lags, whether gaps obscure the peak, or whether the delay changes during a recording. Includes a noise control that tests whether a narrow search can be trusted.
 license: Apache-2.0
 metadata:
   author: NVIDIA <agent-skills@nvidia.com>
@@ -84,10 +84,14 @@ for start in range(0, full_windows * window, interval_size):
 source = ArraySource(signals, sample_rate_hz=rate, validity=valid)
 spec = CorrelationSpec(pairs=(("a", "b"),), window_samples=window,
                        windows_per_result=group, output="lag", lag_mode="linear")
-whole_spec = CorrelationSpec(pairs=spec.pairs, window_samples=interval_size,
-                             output="lag", lag_mode="linear")
+# The second pass reads each interval with `limit` more samples on both sides.
+wide = ArraySource({name: np.pad(values, limit) for name, values in signals.items()},
+                   sample_rate_hz=rate,
+                   validity={name: np.pad(mask, limit) for name, mask in valid.items()})
+whole_spec = CorrelationSpec(pairs=spec.pairs, window_samples=interval_size + 2 * limit,
+                             hop_samples=interval_size, output="lag", lag_mode="linear")
 for result, whole in zip(correlate_series(source, spec),
-                         correlate_series(source, whole_spec), strict=True):
+                         correlate_series(wide, whole_spec), strict=True):
     inside = np.abs(result.lag_samples) <= limit
     lags = result.lag_samples[inside]
     counts = result.lag_valid_samples[0, inside]
@@ -106,8 +110,8 @@ for result, whole in zip(correlate_series(source, spec),
     if np.any(np.abs(lags[bins]) == limit) or (len(bins) > 1 and not adjacent):
         print(interval, "unresolved peak")
         continue
-    # A pulse can span two windows. Include those cross-boundary pairs
-    # before accepting a lag estimated from the individual windows.
+    # A pulse can span two windows or two intervals. Include those
+    # cross-boundary pairs before accepting a lag from the individual windows.
     whole_inside = np.abs(whole.lag_samples) <= limit
     whole_counts = whole.lag_valid_samples[0, whole_inside]
     if not whole.valid[0] or np.any(whole_counts < 0.5 * (interval_size - np.abs(lags))):
@@ -128,7 +132,8 @@ for result, whole in zip(correlate_series(source, spec),
 Within each interval, the example subtracts each channel's valid-sample
 mean and compares the magnitude of the mean product per valid pair. It
 reports an isolated integer lag when its score exceeds twice every other
-score and the full-interval correlation confirms the same peak. The printed
+score and a correlation over the interval and `max_lag_samples` more samples
+on each side confirms the same peak. The printed
 support counts refer to the original non-overlapping windows. When two
 adjacent bins compete, report both lags and their support. A fractional
 delay can produce such a peak. The two values are diagnostic samples of the
@@ -136,6 +141,49 @@ curve. Estimating a sub-sample delay or a formal interval requires further
 analysis. These coverage and peak thresholds are illustrative choices for
 broadband signals. Inspect the lag curve for periodic or broader peaks, and
 revisit the allowed range if a competing bin meets the search boundary.
+
+## Check a narrow search against noise
+
+The peak rule compares one score with the others inside the search range, so
+a search of a few lags gives it little to reject. With a radius of two
+samples, independent noise yields a candidate lag in about one recording in
+ten and two adjacent competing bins in about one in fifteen. When the radius
+is below 20 samples, run this control after the example and before reporting
+a lag. It shifts channel B far outside the search range, so no real delay
+remains, and counts for each interval how often the same rule still finds
+one isolated lag.
+
+```python
+interval_spec = CorrelationSpec(pairs=spec.pairs, window_samples=interval_size,
+                                output="lag", lag_mode="linear")
+
+def isolated(a, b, a_ok, b_ok):
+    control = ArraySource({"a": a, "b": b}, sample_rate_hz=rate,
+                          validity={"a": a_ok, "b": b_ok})
+    picks = []
+    for one in (spec, interval_spec):  # per window, then the full interval
+        out = next(iter(correlate_series(control, one)))
+        keep = np.abs(out.lag_samples) <= limit
+        pairs = np.maximum(out.lag_valid_samples[0, keep], 1)
+        score = np.abs(out.lag[0, keep]) / pairs
+        picks.append(out.lag_samples[keep][score >= 0.5 * score.max()])
+    return len(picks[0]) == 1 and np.array_equal(*picks) and abs(picks[0][0]) < limit
+
+rng = np.random.default_rng(0)
+for start in range(0, full_windows * window, interval_size):
+    part = slice(start, start + interval_size)
+    shifts = rng.integers(interval_size // 4, 3 * interval_size // 4, 300)
+    passed = sum(isolated(signals["a"][part], np.roll(signals["b"][part], s),
+                          valid["a"][part], np.roll(valid["b"][part], s))
+                 for s in shifts)
+    print((start, start + interval_size), "control passed the peak rule in",
+          passed, "of", len(shifts), "trials")
+```
+
+The share of passing trials estimates how often the rule reports a lag when
+there is none. If more than 3 of 300 trials pass in an interval, report its
+lag as unresolved, or widen the search to 20 samples or more and accept only
+a peak that stays isolated there and lies within the plausible delay.
 
 For the ordered pair `("a", "b")`, **+7 means B arrives seven samples later than
 A**. Reversing the order in `pairs` should reverse the sign with the same

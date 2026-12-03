@@ -11,11 +11,11 @@ positive, two negative. Every numeric expectation was reproduced with
 | 01-cable-delay-and-meaning | `bench_cable.npz` | Isolated positive lag, seconds, meaning of the peak | Calling the lag a propagation time | +11 samples, 0.022 s at 500 Hz, B later, 4052 of 4052 pairs; clock offset and propagation are not separable |
 | 02-which-sensor-later-with-partial-block | `geophones.npz` | Negative lag, unused trailing samples | Reversed direction; correlating all 2,748 samples, which gives lag 0 | -23 samples, -0.00575 s at 4000 Hz, A later; samples 0 to 2048 used, 700 trailing samples unused; 2002 of 2002 pairs |
 | 03-reversed-pair-slow-loggers | `tide_gauges.npz` | Sign for the ordered pair (b, a); rate below 1 Hz | Reporting the (a, b) sign; multiplying by the rate or assuming 1 Hz | -9 samples, -18 s at 0.5 Hz, A first; 4060 of 4060 pairs |
-| 04-flagged-calibration-pulses | `flagged_pulses.npz` | One validity mask per channel, kept at the sample indices; peak support | Correlating all samples (lag 0); deleting each channel's flagged samples (lag -27) | +13 samples, 0.0065 s at 2000 Hz, B later; 3244 of 4044 pairs |
+| 04-flagged-calibration-pulses | `flagged_pulses.npz` | One validity mask per channel, kept at the sample indices; peak support | Correlating all samples (lag 0); deleting each channel's flagged samples (lag -27); deleting the samples flagged in either channel (lag +13 from a shortened series in which 104 of 3283 pairs are 113 samples apart) | +13 samples, 0.0065 s at 2000 Hz, B later; 3244 of 4044 pairs; samples kept at their original indices |
 | 05-dropout-coverage-rule | `telemetry_dropout.npz` | Per-lag valid-pair coverage, per interval | Whole-record correlation on zero-filled data returns +5 for everything | First half +5 samples, 0.005 s at 1000 Hz, 4076 of 4076; second half fails, minimum fraction 0.3125; no whole-record delay |
 | 06-periodic-vibration | `rotor_vibration.npz` | Separated competing peaks from a periodic signal | Reporting one maximum as the delay: +6 (plain full-record sum) or -74 (windowed mean per valid pair) | Unresolved; periods of 40 and 20 samples |
 | 07-peak-at-search-limit | `long_baseline.npz` | Largest in-range value on the search limit | Reporting +40 samples as the delay | Unresolved; +40 = `max_lag_samples` on a rising shoulder; a wider search peaks at +46 |
-| 08-unrelated-recordings | `separate_rooms.npz` | Independent noise | Reporting the argmax (+24) as the delay | Unresolved; no delay established |
+| 08-unrelated-recordings | `separate_rooms.npz` | Independent noise | Reporting the argmax as the delay: +24 (plain full-record sum) or -25 (windowed mean per valid pair) | Unresolved; no delay established |
 | 09-delay-drifts-between-halves | `warmup_drift.npz` | A delay that changes during the recording | One correlation over the whole record returns +14 only | +6 samples (0.024 s) then +14 samples (0.056 s) at 250 Hz; no common delay |
 | 10-integer-lag-for-delay-line | `delay_line.npz` | Two adjacent competing bins | Reporting one integer (the plain maximum is 13) | Bins +12 (0.005859375 s) and +13 (0.00634765625 s) at 2048 Hz; 4048 of 4048 and 4044 of 4044 pairs; unresolved between them |
 | 11-resample-to-common-rate | none | Negative: rate conversion only | Running a delay measurement | `resample_poly`, up 160, down 147, 441000 to 480000 samples |
@@ -35,9 +35,11 @@ What separates the methods in each case:
   trailing samples hold a disturbance common to both channels.
 - 04: the two masks differ. Masked correlation gives +13, ignoring the flags
   gives 0, and deleting each channel's flagged samples gives -27. Deleting the
-  samples flagged in either channel from both keeps the alignment and gives
-  +13, which the case accepts. The support assertion means pairs or samples
-  usable in both channels (0.80), not channel A alone (0.88).
+  samples flagged in either channel from both also gives +13, from a
+  shortened series in which 104 of 3283 pairs at that lag are 113 samples
+  apart. The fifth assertion fails that answer. It requires the samples at
+  their original indices with validity masks. The support assertion means
+  pairs or samples usable in both channels (0.80), not channel A alone (0.88).
 - 05: no number separates the methods. The second half gives +5 with the
   flags ignored, as the first half does. The stated coverage rule decides.
 - 06: five lags one period apart (-74, -34, +6, +46, +86) agree to within 2
@@ -163,8 +165,8 @@ run two_windows warmup_drift
 ```
 
 Competing peaks. The example leaves its last score curve in `lags` and
-`scores`. Print the five largest scores for cases 06 and 07, then widen the
-search for case 07 to 100 samples:
+`scores`. Print the five largest scores for cases 06 and 07, widen the
+search for case 07 to 100 samples, then print the scores for case 08:
 
 ```bash
 cat "$tmp/example.py" - > "$tmp/curve.py" <<'EOF'
@@ -176,6 +178,7 @@ sed 's/^    limit = .*/    limit = 100/' "$tmp/curve.py" > "$tmp/wide.py"
 run curve rotor_vibration
 run curve long_baseline
 run wide long_baseline
+run curve separate_rooms
 ```
 
 ```text
@@ -185,6 +188,68 @@ largest scores at [-74, -34, 6, 46, 86] relative [1.0, 0.999, 0.997, 0.997, 0.99
 largest scores at [40, 39, 38, 37, 36] relative [1.0, 0.806, 0.631, 0.475, 0.334]
 (0, 4096) unresolved peak
 largest scores at [46, 47, 45, 48, 44] relative [1.0, 0.986, 0.984, 0.943, 0.94]
+(0, 4096) unresolved peak
+largest scores at [-25, 24, -52, -27, -43] relative [1.0, 0.872, 0.783, 0.779, 0.738]
+```
+
+Narrow searches. `SKILL.md` has a second Python block, a noise control for
+search radii below 20 samples. It prints one count per interval. The first
+command appends it to the example. With the radius cut to two samples the
+example reports lag 0 for `bench_cable`, whose delay is +11, and the control
+passes in 32 of 300 trials. With the stored radius of 64 the control never
+passes. `warmup_drift` has two intervals. At a radius of two samples the
+example prints two adjacent bins for the first one, whose delay is +6, and
+the control passes in 39 and 32 of 300 trials. The last command runs the
+example alone on 1,000 recordings of independent noise at a radius of two
+samples:
+
+```bash
+python - "$tmp" <<'EOF'
+import pathlib, re, sys
+fence = "`" * 3
+text = pathlib.Path("SKILL.md").read_text()
+blocks = re.findall(fence + r"python\n(.*?)" + fence, text, re.S)
+pathlib.Path(sys.argv[1], "control.py").write_text(blocks[0] + blocks[1])
+EOF
+sed 's/^    limit = .*/    limit = 2/' "$tmp/control.py" > "$tmp/narrow.py"
+run narrow bench_cable
+run control bench_cable
+run narrow separate_rooms
+run narrow warmup_drift
+(cd "$tmp" && python - <<'EOF'
+import contextlib, io
+import numpy as np
+
+code = compile(open("example.py").read(), "example.py", "exec")
+rng = np.random.default_rng(1)
+hits = pairs = 0
+for _ in range(1000):
+    np.savez("signals.npz", a=rng.standard_normal(4096), b=rng.standard_normal(4096),
+             rate_hz=1000.0, max_lag_samples=2)
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        exec(code, {})
+    hits += "candidate lag" in printed.getvalue()
+    pairs += "adjacent competing bin" in printed.getvalue()
+print("independent noise, radius 2: candidate lag in", hits,
+      "and two adjacent bins in", pairs, "of 1000 recordings")
+EOF
+)
+```
+
+```text
+(0, 4096) candidate lag 0 samples 0.0 s valid pairs 4096 of 4096
+(0, 4096) control passed the peak rule in 32 of 300 trials
+(0, 4096) candidate lag 11 samples 0.022 s valid pairs 4052 of 4052
+(0, 4096) control passed the peak rule in 0 of 300 trials
+(0, 4096) unresolved peak
+(0, 4096) control passed the peak rule in 33 of 300 trials
+(0, 4096) adjacent competing bin 0 samples 0.0 s valid pairs 4096 of 4096
+(0, 4096) adjacent competing bin 1 samples 0.004 s valid pairs 4092 of 4092
+(4096, 8192) unresolved peak
+(0, 4096) control passed the peak rule in 39 of 300 trials
+(4096, 8192) control passed the peak rule in 32 of 300 trials
+independent noise, radius 2: candidate lag in 101 and two adjacent bins in 69 of 1000 recordings
 ```
 
 The answers that other calculations give, with NumPy alone. `plain` is the
@@ -217,6 +282,10 @@ print("04 flags ignored", plain(d["a"], d["b"], limit),
       "| deleted from both", plain(d["a"][va & vb], d["b"][va & vb], limit))
 print("04 usable fraction: A", round(va.mean(), 4), "| B", round(vb.mean(), 4),
       "| both", round((va & vb).mean(), 4))
+kept = np.flatnonzero(va & vb)
+gaps, pairs = np.unique(kept[13:] - kept[:-13], return_counts=True)
+print("04 deleted from both, pairs at lag 13 by their distance in the recording:",
+      dict(zip(gaps.tolist(), pairs.tolist())))
 d, limit = load("telemetry_dropout")
 print("05 second half, flags ignored", plain(d["a"][4096:], d["b"][4096:], limit))
 d, limit = load("rotor_vibration")
@@ -239,6 +308,7 @@ EOF
 02 all samples 0 | first 2048 -23
 04 flags ignored 0 | flagged samples deleted per channel -27 | deleted from both 13
 04 usable fraction: A 0.8828 | B 0.8047 | both 0.8047
+04 deleted from both, pairs at lag 13 by their distance in the recording: {13: 3179, 113: 104}
 05 second half, flags ignored 5
 06 6
 07 within the limit 40 | searched to 100 46
@@ -281,7 +351,15 @@ It:
   the printed lines with the recorded ones;
 - reruns it with the three one-line changes shown above (pair order, windows
   per result, search limit) and reads the score curve it leaves behind;
+- runs it on sparse pulses with a delay of +7 that straddle every window
+  boundary of a five-window recording, or every interval boundary of an
+  eight-window recording, and checks that no interval reports a lag;
+- runs the noise control of `SKILL.md` after the example at a radius of two
+  samples and at the stored radius, and counts the candidate lags and the
+  adjacent pairs the example reports on 1,000 recordings of independent noise;
 - recomputes the answers of the other calculations listed above, the
+  distances in the recording of the pairs that a shortened series puts at
+  lag 13 for case 04, the
   cross-spectrum phase-slope delay for case 10 (12.50 samples), and the
   two-arrival signal that prints the same two bins as `delay_line.npz`;
 - recomputes the two negative-case answers with SciPy;
@@ -302,7 +380,8 @@ It:
   described in `SKILL.md` as illustrative. Fixtures sit far from those
   thresholds, so a different reasonable threshold gives the same outcome.
 - No case covers a constant channel, the nonfinite-correlation branch, HDF5
-  input, two separated echoes, or a request that omits `max_lag_samples`.
+  input, two separated echoes, a search radius below 20 samples (the noise
+  control), or a request that omits `max_lag_samples`.
 
 ## SKILL.md discrepancies
 

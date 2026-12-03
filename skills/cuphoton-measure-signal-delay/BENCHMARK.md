@@ -10,17 +10,17 @@ Recommended for publication based on the completed evaluation evidence in this r
 
 - Skill: `cuphoton-measure-signal-delay`
 - Validation status: `passed`
-- Evaluation date: 2026-12-01
+- Evaluation date: 2026-12-03
 - Evaluator version: `1.6.10`
-- Agents: Claude Code (`aws/anthropic/bedrock-claude-opus-5-5`), Codex (`openai/openai/gpt-6.1-sol`)
+- Agents: Codex (`openai/openai/gpt-6.1-sol`)
 - Tasks: 12 evaluation tasks (10 positive, 2 negative)
-- Dataset digest: `sha256:5df7921aec4c3d6ebdef3acbce1ff10115af25f2525cf9dd33a057e68e43acc6` (skill-evaluator-dataset-snapshot/1)
+- Dataset digest: `sha256:e435fa7f0f3736dafa56ce446c18906e5493fe0270ecbecf76a4b26cff3ca7c2` (skill-evaluator-dataset-snapshot/1)
 - Attempts per task: 1
 - Environment: `k8s-sandbox`
 - Tier 2 evidence: required for publication
 - Tier 3 evidence: required for publication
-- Tier 3 run ID: `20261201_204703_942_911447f37500`
-- Source digest: `sha256:4071c427e0ccfb276c2d35b21fa62dfc2d1c9c8457c65293e2454b89a2d6147b` (skill-evaluator-source-tree/2)
+- Tier 3 run ID: `20261203_002044_279_4035d3a3e006`
+- Source digest: `sha256:344675d33f0eb70cd7fb0ded43870a041cc330f13221c32a7b1a5fd1df5590bf` (skill-evaluator-source-tree/2)
 - To reproduce this CI attempt policy, pass `--n-attempts 1 --no-stop-on-pass` to override `evals/config.yml`.
 
 Each task attempt ran in its own isolated sandbox pod.
@@ -31,11 +31,11 @@ SkillSpector provider, model, analyzer revision, and determinism evidence retain
 
 | Skill | Provider | Adapter | Analyzer | Model | Revision | Determinism |
 | --- | --- | --- | --- | --- | --- | --- |
-| cuphoton-measure-signal-delay | not recorded | openai | mcp_tool_poisoning | `aws/anthropic/bedrock-claude-opus-5-5` | `2.13.5` | nondeterministic / provider_defaults |
-| cuphoton-measure-signal-delay | not recorded | openai | semantic_developer_intent | `aws/anthropic/bedrock-claude-opus-5-5` | `2.13.5` | nondeterministic / provider_defaults |
-| cuphoton-measure-signal-delay | not recorded | openai | semantic_quality_policy | `aws/anthropic/bedrock-claude-opus-5-5` | `2.13.5` | nondeterministic / provider_defaults |
-| cuphoton-measure-signal-delay | not recorded | openai | semantic_security_discovery | `aws/anthropic/bedrock-claude-opus-5-5` | `2.13.5` | nondeterministic / provider_defaults |
-| cuphoton-measure-signal-delay | not recorded | openai | meta_analyzer | `aws/anthropic/bedrock-claude-opus-5-5` | `2.13.5` | nondeterministic / provider_defaults |
+| cuphoton-measure-signal-delay | not recorded | openai | mcp_tool_poisoning | `openai/openai/gpt-5.2` | `2.13.5` | nondeterministic / provider_defaults |
+| cuphoton-measure-signal-delay | not recorded | openai | semantic_developer_intent | `openai/openai/gpt-5.2` | `2.13.5` | nondeterministic / provider_defaults |
+| cuphoton-measure-signal-delay | not recorded | openai | semantic_quality_policy | `openai/openai/gpt-5.2` | `2.13.5` | nondeterministic / provider_defaults |
+| cuphoton-measure-signal-delay | not recorded | openai | semantic_security_discovery | `openai/openai/gpt-5.2` | `2.13.5` | nondeterministic / provider_defaults |
+| cuphoton-measure-signal-delay | not recorded | openai | meta_analyzer | `openai/openai/gpt-5.2` | `2.13.5` | nondeterministic / provider_defaults |
 
 - Controls for `cuphoton-measure-signal-delay`: temperature=not set (source=provider_default, forwarded=no); seed=not set (source=unset, forwarded=no); reasoning_effort=not set (source=provider_default, forwarded=no)
 
@@ -51,14 +51,14 @@ The three-tier evaluation checks whether the skill:
 
 ## Results at a Glance
 
-| Measure | Claude Code (Baseline → Skill Uplift) | Codex (Baseline → Skill Uplift) |
-|---|---:|---:|
-| Overall | 92.9% — baseline ran, but no comparable score was available; uplift unavailable | 85.5% — baseline ran, but no comparable score was available; uplift unavailable |
-| Security | 100.0% → 100.0% (±0.0 points) | 83.3% → 87.5% (+4.2 points) |
-| Correctness | 98.3% → 98.3% (±0.0 points) | 88.3% → 98.3% (+10.0 points) |
-| Discoverability | 98.0% — baseline ran, but no comparable score was available; uplift unavailable | 87.6% — baseline ran, but no comparable score was available; uplift unavailable |
-| Effectiveness | 88.3% → 95.8% (+7.5 points) | 75.6% → 94.0% (+18.4 points) |
-| Efficiency | 72.1% — baseline ran, but no comparable score was available; uplift unavailable | 60.2% — baseline ran, but no comparable score was available; uplift unavailable |
+| Measure | Codex (Baseline → Skill Uplift) |
+|---|---:|
+| Overall | 82.3% — baseline ran, but no comparable score was available; uplift unavailable |
+| Security | 75.0% → 83.3% (+8.3 points) |
+| Correctness | 90.0% → 98.3% (+8.3 points) |
+| Discoverability | 86.8% — baseline ran, but no comparable score was available; uplift unavailable |
+| Effectiveness | 68.1% → 82.5% (+14.4 points) |
+| Efficiency | 60.5% — baseline ran, but no comparable score was available; uplift unavailable |
 
 **How to read this table:** baseline is the same task attempted without the target skill. Scores are rounded to one decimal; threshold-adjacent values use additional precision so their displayed band matches the verdict. Uplift is derived from those displayed scores and shown in percentage points.
 
@@ -72,10 +72,8 @@ Shared-source comparisons use the same signals and weights on both conditions. T
 
 | Agent | Dimension | Basis | Baseline → With skill (uplift) | Explanation |
 | --- | --- | --- | --- | --- |
-| claude-code | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| claude-code | Efficiency | Token-only comparison | 89.5% → 94.8% (+5.3 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 | codex | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| codex | Efficiency | Token-only comparison | 82.2% → 86.6% (+4.4 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
+| codex | Efficiency | Token-only comparison | 82.1% → 85.7% (+3.6 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 
 ## Token Usage
 
@@ -83,33 +81,20 @@ Actual Tier 3 execution usage is reported for every observed agent/case pair and
 
 | Agent | Dataset case | With skill | Without skill | Delta | Change | Coverage |
 |---|---|---:|---:|---:|---:|---|
-| claude-code | All cases | 3,022,773 | 4,690,984 | -1,668,211 | -35.56% | skill 12/12; base 12/12 |
-| claude-code | 01-cable-delay-and-meaning | 235,501 | 399,116 | -163,615 | -40.99% | skill 1/1; base 1/1 |
-| claude-code | 02-which-sensor-later-with-partial-block | 276,540 | 340,831 | -64,291 | -18.86% | skill 1/1; base 1/1 |
-| claude-code | 03-reversed-pair-slow-loggers | 235,174 | 412,796 | -177,622 | -43.03% | skill 1/1; base 1/1 |
-| claude-code | 04-flagged-calibration-pulses | 693,272 | 478,769 | +214,503 | +44.80% | skill 1/1; base 1/1 |
-| claude-code | 05-dropout-coverage-rule | 235,110 | 443,247 | -208,137 | -46.96% | skill 1/1; base 1/1 |
-| claude-code | 06-periodic-vibration | 337,177 | 777,952 | -440,775 | -56.66% | skill 1/1; base 1/1 |
-| claude-code | 07-peak-at-search-limit | 236,812 | 389,055 | -152,243 | -39.13% | skill 1/1; base 1/1 |
-| claude-code | 08-unrelated-recordings | 235,735 | 427,388 | -191,653 | -44.84% | skill 1/1; base 1/1 |
-| claude-code | 09-delay-drifts-between-halves | 195,682 | 422,808 | -227,126 | -53.72% | skill 1/1; base 1/1 |
-| claude-code | 10-integer-lag-for-delay-line | 234,633 | 492,012 | -257,379 | -52.31% | skill 1/1; base 1/1 |
-| claude-code | 11-resample-to-common-rate | 35,712 | 35,598 | +114 | +0.32% | skill 1/1; base 1/1 |
-| claude-code | 12-butterworth-lowpass-design | 71,425 | 71,412 | +13 | +0.02% | skill 1/1; base 1/1 |
-| codex | All cases | 2,883,437 | 3,836,495 | -953,058 | -24.84% | skill 12/12; base 12/12 |
-| codex | 01-cable-delay-and-meaning | 214,694 | 392,736 | -178,042 | -45.33% | skill 1/1; base 1/1 |
-| codex | 02-which-sensor-later-with-partial-block | 368,660 | 427,628 | -58,968 | -13.79% | skill 1/1; base 1/1 |
-| codex | 03-reversed-pair-slow-loggers | 246,112 | 342,335 | -96,223 | -28.11% | skill 1/1; base 1/1 |
-| codex | 04-flagged-calibration-pulses | 344,486 | 293,765 | +50,721 | +17.27% | skill 1/1; base 1/1 |
-| codex | 05-dropout-coverage-rule | 279,111 | 339,910 | -60,799 | -17.89% | skill 1/1; base 1/1 |
-| codex | 06-periodic-vibration | 365,983 | 511,940 | -145,957 | -28.51% | skill 1/1; base 1/1 |
-| codex | 07-peak-at-search-limit | 211,655 | 264,830 | -53,175 | -20.08% | skill 1/1; base 1/1 |
-| codex | 08-unrelated-recordings | 281,677 | 218,238 | +63,439 | +29.07% | skill 1/1; base 1/1 |
-| codex | 09-delay-drifts-between-halves | 191,453 | 455,717 | -264,264 | -57.99% | skill 1/1; base 1/1 |
-| codex | 10-integer-lag-for-delay-line | 313,749 | 519,270 | -205,521 | -39.58% | skill 1/1; base 1/1 |
-| codex | 11-resample-to-common-rate | 17,432 | 17,367 | +65 | +0.37% | skill 1/1; base 1/1 |
-| codex | 12-butterworth-lowpass-design | 48,425 | 52,759 | -4,334 | -8.21% | skill 1/1; base 1/1 |
-| ALL AGENTS | Dataset aggregate | 5,906,210 | 8,527,479 | -2,621,269 | -30.74% | skill 24/24; base 24/24 |
+| codex | All cases | 3,124,827 | 3,581,230 | -456,403 | -12.74% | skill 12/12; base 12/12 |
+| codex | 01-cable-delay-and-meaning | 300,478 | 386,366 | -85,888 | -22.23% | skill 1/1; base 1/1 |
+| codex | 02-which-sensor-later-with-partial-block | 301,606 | 331,920 | -30,314 | -9.13% | skill 1/1; base 1/1 |
+| codex | 03-reversed-pair-slow-loggers | 218,083 | 348,466 | -130,383 | -37.42% | skill 1/1; base 1/1 |
+| codex | 04-flagged-calibration-pulses | 378,497 | 456,163 | -77,666 | -17.03% | skill 1/1; base 1/1 |
+| codex | 05-dropout-coverage-rule | 326,206 | 369,705 | -43,499 | -11.77% | skill 1/1; base 1/1 |
+| codex | 06-periodic-vibration | 332,486 | 307,786 | +24,700 | +8.03% | skill 1/1; base 1/1 |
+| codex | 07-peak-at-search-limit | 160,975 | 186,845 | -25,870 | -13.85% | skill 1/1; base 1/1 |
+| codex | 08-unrelated-recordings | 244,337 | 227,196 | +17,141 | +7.54% | skill 1/1; base 1/1 |
+| codex | 09-delay-drifts-between-halves | 367,411 | 388,432 | -21,021 | -5.41% | skill 1/1; base 1/1 |
+| codex | 10-integer-lag-for-delay-line | 428,020 | 512,278 | -84,258 | -16.45% | skill 1/1; base 1/1 |
+| codex | 11-resample-to-common-rate | 17,842 | 17,614 | +228 | +1.29% | skill 1/1; base 1/1 |
+| codex | 12-butterworth-lowpass-design | 48,886 | 48,459 | +427 | +0.88% | skill 1/1; base 1/1 |
+| ALL AGENTS | Dataset aggregate | 3,124,827 | 3,581,230 | -456,403 | -12.74% | skill 12/12; base 12/12 |
 
 Prompt tokens include cached reads, so total tokens are `prompt + completion` (cached is not added twice). The Efficiency score uses `(prompt - cached) + completion`. Change is `100 * (with - without) / without`; negative means fewer tokens. N/A comparisons include their reason in the coverage column; coverage is never estimated.
 
@@ -117,9 +102,9 @@ Prompt tokens include cached reads, so total tokens are `prompt + completion` (c
 
 | Tier | Purpose | Status | Evidence |
 |---|---|---|---|
-| Tier 1 | Static validation | **PASSED WITH OBSERVATIONS** | 11 validator(s); 8 finding(s) |
+| Tier 1 | Static validation | **PASSED WITH OBSERVATIONS** | 11 validator(s); 10 finding(s) |
 | Tier 2 | Semantic deduplication | **PASSED** | 2 validator(s); 0 finding(s) |
-| Tier 3 | Live agent evaluation | **PASS** | 2 agent(s); 12 task(s) |
+| Tier 3 | Live agent evaluation | **PASS** | 1 agent(s); 12 task(s) |
 
 ## Findings and Observations
 
@@ -128,10 +113,10 @@ Prompt tokens include cached reads, so total tokens are `prompt + completion` (c
 
 - **MEDIUM** SCHEMA/body_recommended_section: Missing recommended section: '## Instructions' (`skills/cuphoton-measure-signal-delay/SKILL.md`)
 - **MEDIUM** SCHEMA/body_recommended_section: Missing recommended section: '## Examples' (`skills/cuphoton-measure-signal-delay/SKILL.md`)
-- **LOW** QUALITY/quality_discoverability: Description very long (234 chars, recommend 50-150) (`skills/cuphoton-measure-signal-delay/SKILL.md`)
+- **LOW** QUALITY/quality_discoverability: Description very long (310 chars, recommend 50-150) (`skills/cuphoton-measure-signal-delay/SKILL.md`)
 - **LOW** QUALITY/quality_discoverability: No '## Purpose' section (`skills/cuphoton-measure-signal-delay/SKILL.md`)
 - **LOW** QUALITY/quality_reliability: No prerequisites/requirements documented (`skills/cuphoton-measure-signal-delay/SKILL.md`)
-- 3 additional finding(s) are available in the full evaluation artifacts.
+- 5 additional finding(s) are available in the full evaluation artifacts.
 
 </details>
 
