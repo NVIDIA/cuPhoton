@@ -97,21 +97,33 @@ prepared = prepare_reprojection(spec, source_shape=ref.shape)
 aligned = reproject_masked_array(ref, ref_var, np.zeros(ref.shape, bool), spec,
                                  backend="cpu", prepared=prepared)
 basis = [GaussianBasisComponent(0.7, 2), GaussianBasisComponent(1.5, 2)]
+size = 2 * int(np.ceil(5 * psf_sigma)) + 1            # the window the transient chain uses
+keep, h = np.ones(target.shape, bool), size // 2      # a changed source inside the fit pulls the kernel
+for x, y in np.rint(xy[np.isfinite(xy).all(axis=1)]).astype(int):
+    keep[max(y - h, 0):max(y + h + 1, 0), max(x - h, 0):max(x + h + 1, 0)] = False
 fit = solve_constant_kernel(aligned.image, target, basis, kernel_shape=(11, 11),
-                            variance=target_var, backend="cpu")
+                            variance=target_var, fit_mask=keep, backend="cpu")
 noise = standardize_constant_kernel_residual(fit.residual, kernel=fit.kernel, target_variance=target_var,
                                              reference_variance=aligned.variance)
 diff, diff_var = fit.residual, noise.marginal_residual_variance
-size = 2 * int(np.ceil(5 * psf_sigma)) + 1            # the window the transient chain uses
 phot = forced_flux_at(diff, xy, psf_sigma, window=size, variance=diff_var, local_sky=False)
 ```
 
-Use the basis and kernel size of the user's own subtraction. `forced_flux_at`
-defaults to `local_sky=True`, which subtracts each window's median. Pass
-`local_sky=False` on a difference or any background-subtracted image. Errors
-are NaN where `uncertainty_valid` or `valid` is false. A forced flux error
-assumes the position and PSF width are right. Take the width from stars, never
-from the candidate's own fit. For alignment options use `cuphoton-align-fits`.
+Use the basis and kernel size of the user's own subtraction. `fit_mask=keep`
+leaves each candidate's window out of the kernel fit. A source that changed
+pulls the kernel when it stays in: one half as bright as the reference source
+under it came out 13 percent low. `forced_flux_at` defaults to
+`local_sky=True`, which subtracts each window's median. Pass `local_sky=False`
+on a difference or any background-subtracted image. Errors are NaN where
+`uncertainty_valid` or `valid` is false. A forced flux error assumes the
+position and PSF width are right. Take the width from stars, never from the
+candidate's own fit. For alignment options use `cuphoton-align-fits`.
+
+A reference without a variance plane has no closed form. Delete the line that
+sets `ref` to NaN, pass `np.zeros(ref.shape)` as `ref_var`, and skip the
+closed-form lines of the next block, which would return a factor of exactly 1.
+`diff_var` is then the target plane, and the measured factor also holds the
+reference noise.
 
 ## Correct for correlated noise
 
@@ -152,7 +164,11 @@ error = phot.flux_error * np.sqrt(np.maximum(closed.factor, 1.0))
   (the same three calls with `empty[whole]` in place of `xy`), not with the
   candidate's. Where it exceeds 1 and that median by more than two `se`, the
   closed form under-predicts. Use the larger of the measured factor and the
-  candidate's closed form there, as the chain does.
+  candidate's closed form there, as the chain does. Rule out a background
+  gradient first, which widens the pulls the same way. A sky ramp of one pixel
+  sigma to each side of a 128 pixel frame raised a factor of 1.6 to 11.7 under
+  a constant background, and `background_degree=1` in `solve_constant_kernel`
+  brought it back.
 - **One image.** The measured factor needs only an image and its variance
   plane. It works on any resampled image or coadd. Set `valid` to the pixels
   with a finite value and a finite, positive variance, and `scaled` to
@@ -176,7 +192,18 @@ error = phot.flux_error * np.sqrt(np.maximum(closed.factor, 1.0))
   shape the weights, use the closed form or label the measured factor as a
   background value. Under a bright reference source the background factor is
   too small (2.2 against 11.6 in one simulation). Only the closed form applies
-  there.
+  there, together with the kernel fit term.
+- **Kernel fit.** No factor holds the uncertainty of the fitted kernel, which
+  grows with the reference flux under the candidate. With the closed form
+  alone the pull width was 1.05 on a reference source 7 times the candidate's
+  flux, 1.14 at 20 times and 1.39 at 67 times. Add the term's variance to
+  `error ** 2` there, with both calls from `cuphoton.xpois`. First
+  `cov = kernel_fit_covariance(fit, reference=aligned.image, target_variance=target_var, reference_variance=aligned.variance, resampling_weights=taps.weights[0])`,
+  with the stamp of a position the reference covers, then
+  `kernel_fit_variance(cov, reference=aligned.image, positions=xy, weights=np.nan_to_num(weights) * phot.flux_error[:, None, None] ** 2)`.
+  The three widths became 1.02, 1.03 and 1.02. A flux offset of 0.2 percent of
+  the reference flux remained. That is kernel mismatch, the chain's `kmatch`
+  term, and no error bar here includes it.
 - **The measurement is noisy.** `se` assumes independent positions, and empty
   windows overlap. On a 96 x 96 frame with 300 positions the scatter was 1.45
   times `se`. Exclude sources with `exclude_xy` and `loud`, and state `n` and
@@ -197,6 +224,11 @@ undefined closed form.
 | The grid mapping is not locally a shift, as on a rotated or rescaled reference | `closed.n_rotated` counts the positions. `taps.is_translation` is false where `taps.jacobian` differs from the identity by more than `1e-3` | Report the corrected error as undefined with that cause, and the diagonal error as uncorrected |
 | A window pixel is not finite | `closed.n_rotated == 0`, and `taps.weights` is not all zero at the position | Pass `valid=noise.valid_mask` to `correlation_factor`. The factor then covers the usable pixels, and `closed.n_masked` counts the rest |
 | The reference does not cover the position | `taps.weights` is all zero there | Nothing restores it, `valid=` included. Report the error as undefined with that cause |
+
+A position that is not finite or lies off the target grid has no closed form
+either. `resampling_weights_at` raises on it (`x and y must be finite`,
+`positions must lie inside the prepared output grid`). Leave such rows out of
+the three calls and report their error as undefined.
 
 ## Read the transient chain's error budget
 

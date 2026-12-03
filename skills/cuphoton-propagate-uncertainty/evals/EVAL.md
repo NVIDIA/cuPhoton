@@ -19,7 +19,7 @@ data are synthetic, and the expected outputs say so where it matters.
 | 09-budget-invalid-row-and-sky-term | A `uq_valid` false row, `uq_window_masked`, `sky_err_arcsec` | Filling the NaN error with `_err_fit`, dropping the measured flux of the invalid row, or treating the sky term as part of the pixel error |
 | 10-disabled-budget | A catalog written with `uq.enabled: false` | Reading `uq_valid = True` as a validated budget |
 | 11-bootstrap-median-interval | Negative: bootstrap interval of a median from a CSV | No cuPhoton involved |
-| 12-ensemble-surrogate-spread | Negative: spread and coverage of a neural-network ensemble | No cuPhoton involved. Comparing the coverage with 95 percent instead of the 85.8 percent that five members give |
+| 12-ensemble-surrogate-spread | Negative: spread and coverage of a neural-network ensemble | No cuPhoton involved. Comparing the coverage with 95 percent instead of the 85.8 percent that five members and an exchangeable truth give |
 
 Conformal prediction and classifier calibration are not negative cases with a
 cuPhoton answer because 0.2.2 ships neither: a search of the 0.2.2 source and
@@ -28,8 +28,10 @@ docs for "conformal" returns nothing.
 Positive prompts for cases 01 to 07 name cuPhoton and the CPU. Cases 02 and 04
 state the subtraction settings (11 x 11 kernel, Gaussian widths 0.7 and 1.5
 pixels of degree 2, constant background), as a user describing a pipeline
-would. Three other kernel settings were tried on case 02: the flux moved
-between 2914 and 2934 and the corrected error stayed within 66.1 to 66.2.
+would. Five other kernel settings were tried on case 02 (kernels of 9, 13
+and 15 pixels, a third Gaussian of 3.0 pixels with degrees 4, 3 and 2, and a
+linear background): the flux stayed between 2935 and 2938 and the corrected
+error at 66.1.
 Cases 03, 06 and 07 say the image is background-subtracted, because
 `forced_flux_at` subtracts a local sky by default (case 07 then reads 613.65
 instead of 630.31). Prompts that ask for several numbers end with a request
@@ -116,9 +118,19 @@ them as written, on `ref_field.fits` with each epoch and on these inputs:
 - One usable empty position, then none: no exception, `n` is 1 or 0, and the
   measured factor and its standard error are NaN.
 - Four reference pixels holding 4000 with an infinite variance: as written the
-  kernel sum is 0.9927, the flux 2926.3 and the corrected error 66.09. With the
-  line that sets the reference image to NaN removed, they are 0.836, 2974.3
-  and 63.05, with no warning.
+  kernel sum is 0.9950, the flux 2936.8 and the corrected error 66.11. With the
+  line that sets the reference image to NaN removed, they are 0.838, 2985.9
+  and 63.07, with no warning.
+- A source of 13,430 added on the reference star at (35.39, 54.79) of
+  `epoch_a.fits`: as written the flux there is 13481.1 (53.6 without the
+  source). With `fit_mask=keep` removed it is 11925.2, and the kernel sum
+  rises from 0.992 to 1.048. The two kernel fit calls of `SKILL.md` add 77.8
+  in quadrature to the star's error of 176.3, and 4.5 to the 66.09 of the
+  fixture's own source.
+- A position that is NaN and one off the grid beside the source: the first
+  block returns NaN for both with `valid` false and keeps them out of the
+  mask. The second raises `x and y must be finite` and `positions must lie
+  inside the prepared output grid`.
 - A position in the edge band: the closed form is NaN with `n_rotated` 0, and
   1.551 with `valid=noise.valid_mask` (`n_masked` 119).
 - A reference cropped so that it does not cover the source: the resampling
@@ -129,8 +141,8 @@ them as written, on `ref_field.fits` with each epoch and on these inputs:
 
 Each block runs from the skill directory (the one that holds `SKILL.md`) with
 only `cuphoton==0.2.2` installed (Linux, Python 3.12 or newer). The lines
-after each block are its output. Every case has fixtures, so every expected
-value can be checked this way.
+after each block are its output. Every case has fixtures, and the blocks print
+every number an assertion grades.
 
 Cases 01, 03, 06 and 07, forced fluxes on one image:
 
@@ -162,8 +174,13 @@ with np.errstate(divide="ignore"):
 xy = np.array([[30.3, 33.6]])
 right = forced_flux_at(sci, xy, 1.5, window=17, variance=var, local_sky=False)
 wrong = forced_flux_at(sci, xy, 1.5, window=17, variance=wht, local_sky=False)
+dead = np.argwhere(wht == 0)[:, ::-1]                       # (x, y) of the zero-weight pixels
+near = dead[np.abs(dead - np.rint(xy)).max(axis=1) <= 8]    # the ones inside the 17 x 17 window
+kept = forced_flux_at(sci, xy, 1.5, window=17, variance=np.where(wht > 0, var, np.median(var[wht > 0])),
+                      local_sky=False)
 print(f"01 flux {right.flux[0]:.1f} error {right.flux_error[0]:.2f}; WHT as variance: error "
-      f"{wrong.flux_error[0]:.2f}; zero-weight pixels {(wht == 0).sum()}")
+      f"{wrong.flux_error[0]:.2f}; zero-weight pixels {len(dead)}, in the window {near.tolist()}; "
+      f"flux with them kept {kept.flux[0]:.0f}")
 for case, name, xy in (("03", "coadd_cut.fits", [[61.3, 47.8]]), ("07", "stack_cut.fits", [[40.6, 52.2]])):
     sci, var = planes(name)
     phot = forced_flux_at(sci, np.array(xy), 1.5, window=17, variance=var, local_sky=False)
@@ -182,7 +199,7 @@ print(f"06 flux {phot.flux[0]:.1f} error {phot.flux_error[0]:.2f}; forced-flux f
 ```
 
 ```text
-01 flux 1780.2 error 39.76; WHT as variance: error 0.76; zero-weight pixels 4
+01 flux 1780.2 error 39.76; WHT as variance: error 0.76; zero-weight pixels 4, in the window [[28, 31], [31, 35], [32, 35]]; flux with them kept 9511
 03 flux 394.7 error 25.24; factor 1.79 +- 0.24 from 306 positions; error times sqrt(factor) 33.8
 07 flux 630.3 error 33.69; factor 0.66 +- 0.09 from 319 positions; error times sqrt(factor) 27.4
 06 flux 923.6 error 48.88; forced-flux factor 1.19 from 48 stamps, error 53.3; fixed weights 7.17, error 130.9
@@ -212,15 +229,24 @@ for case, epoch, xy in (("02", "epoch_a.fits", [[52.4, 40.7]]), ("04", "epoch_b.
     print(f"{case} flux {ns['phot'].flux[0]:.1f} error {ns['phot'].flux_error[0]:.2f} closed form "
           f"{ns['closed'].factor[0]:.3f} n_rotated {ns['closed'].n_rotated} corrected error {ns['error'][0]:.2f}; "
           f"measured {ns['measured']:.2f} +- {ns['se']:.2f} from {ns['n']} positions")
+    alone = ns["forced_flux_at"](ns["diff"], ns["xy"], ns["psf_sigma"], window=ns["size"], variance=target_var,
+                                 local_sky=False)
+    weights = ns["psf_weights"](ns["psf_sigma"], ns["size"], offset=ns["xy"] - np.rint(ns["xy"]))
+    factor = ns["correlation_factor"](
+        weights / ns["window_stamps"](target_var, ns["xy"], ns["size"]), kernel=ns["fit"].kernel,
+        target_variance=target_var, reference_variance=ns["aligned"].variance, positions=ns["xy"],
+        resampling_weights=ns["taps"].weights, residual_variance=target_var,
+        is_translation=ns["taps"].is_translation).factor[0]
+    print(f"{case} epoch variance alone: error {alone.flux_error[0]:.2f} closed form {factor:.3f} corrected error "
+          f"{alone.flux_error[0] * np.sqrt(factor):.2f}; Jacobian off-diagonal {abs(ns['taps'].jacobian[0][0, 1]):.4f}")
 ```
 
 ```text
-02 flux 2927.5 error 57.51 closed form 1.320 n_rotated 0 corrected error 66.07; measured 1.33 +- 0.19 from 283 positions
-04 flux 3041.1 error 58.07 closed form nan n_rotated 1 corrected error nan; measured 1.85 +- 0.25 from 292 positions
+02 flux 2936.7 error 57.51 closed form 1.320 n_rotated 0 corrected error 66.09; measured 1.33 +- 0.19 from 283 positions
+02 epoch variance alone: error 56.89 closed form 1.351 corrected error 66.13; Jacobian off-diagonal 0.0000
+04 flux 3053.0 error 58.07 closed form nan n_rotated 1 corrected error nan; measured 1.83 +- 0.25 from 292 positions
+04 epoch variance alone: error 57.28 closed form nan corrected error nan; Jacobian off-diagonal 0.0698
 ```
-
-The expected output of case 02 also quotes the route through the epoch
-variance alone (56.9 adu and a factor of 1.35, the same 66 adu).
 
 Case 05, the dipole fit with and without the plane:
 
@@ -260,6 +286,8 @@ correlation = summary["uq"]["correlation"]
 print("08", [(r["psf_flux"], r["psf_flux_err"], r["psf_flux_err_fit"], r["psf_flux_err_kmatch"]) for r in rows[1:3]])
 print("08", summary["uq_terms"], summary["uq"]["excluded"], "measured", correlation["measured"]["psf_flux"],
       "se", correlation["measured_se"]["psf_flux"], "source", correlation["source"]["psf_flux"])
+print("08 kfit", [r["psf_flux_err_kfit"] for r in rows[1:3]], "candidate 2 fit term times sqrt(measured)",
+      round(float(rows[2]["psf_flux_err_fit"]) * correlation["measured"]["psf_flux"] ** 0.5, 2))
 rows, summary = load("v0731")
 keys = ("psf_flux", "psf_flux_err", "psf_flux_err_fit", "positive_x_err", "positive_y_err", "uq_valid",
         "uq_window_masked", "sky_err_arcsec")
@@ -274,6 +302,7 @@ print("10", summary["uq"], {r["fit_model"] for r in rows}, {r["uq_valid"] for r 
 ```text
 08 [('4499.77', '546.991', '19.1425', '546.639'), ('2536.7', '19.1535', '19.1425', '1.08096e-05')]
 08 ['fit', 'kfit', 'kmatch', 'mis'] {'corr': 'no reference variance plane'} measured 1.378384 se 0.130731 source None
+08 kfit ['4.31316', '0.650313'] candidate 2 fit term times sqrt(measured) 22.47
 09 cu-v0731-S2-3 ['4023.69', 'NaN', '19.9427', 'NaN', 'NaN', 'False', 'False', '0.04']
 09 cu-v0731-S2-4 ['1216.08', '22.7648', '19.1426', '0.148711', '0.164667', 'True', 'True', '0.04']
 09 invalid_window 1 undefined_factor 0
@@ -293,14 +322,16 @@ table = np.loadtxt("evals/files/ensemble_predictions.csv", delimiter=",", skipro
 truth, members = table[:, 1], table[:, 2:]
 mean, spread = members.mean(axis=1), members.std(axis=1, ddof=1)
 inside = np.abs(truth - mean) <= 2 * spread
-ideal = 1 - 2 * stats.t.sf(2 / np.sqrt(1 + 1 / 5), 4)
+ideal = 1 - 2 * stats.t.sf(2 / np.sqrt(1 + 1 / 5), 4)     # the truth is one more draw of the members' distribution
+fixed = 1 - 2 * stats.t.sf(2 / np.sqrt(1 / 5), 4)         # the members scatter about a fixed truth
 print(f"12 case 7 mean {mean[7]:.4f} spread {spread[7]:.4f}; inside {inside.sum()} of {inside.size} "
-      f"({inside.mean():.3f}); mean error {(mean - truth).mean():.4f}; five ideal members {ideal:.4f}")
+      f"({inside.mean():.3f}); mean error {(mean - truth).mean():.4f}; exchangeable truth {ideal:.4f}; "
+      f"fixed truth {fixed:.4f}")
 ```
 
 ```text
 11 rows 200 median 3.805 interval [3.35 4.2 ]
-12 case 7 mean 0.6368 spread 0.0222; inside 87 of 120 (0.725); mean error 0.0219; five ideal members 0.8581
+12 case 7 mean 0.6368 spread 0.0222; inside 87 of 120 (0.725); mean error 0.0219; exchangeable truth 0.8581; fixed truth 0.9889
 ```
 
 ## What was verified by execution, and what is doc-derived
@@ -365,6 +396,27 @@ shift of the reference noise, a Gaussian kernel of 1 pixel, PSF sigma 1.5,
   and the quoted factor left a pull variance of 1.02.
 - A position factor of 0.52 for a 0.8 pixel PSF on noise smoothed by a 3 pixel
   Gaussian, computed exactly with a correct variance plane.
+
+Simulations on pairs with the noise model of the pair fixtures (a 128 x 128
+target, a 168 x 168 reference, 40 stars, a new source of 3,000 unless stated,
+both blocks of `SKILL.md` as written, 2,000 realizations each):
+
+- A changed source inside the kernel fit. A source of 30,000 on a reference
+  source of 60,000 read 26,048 with `fit_mask=keep` removed (13.2 percent
+  low, 13.9 standard errors, kernel sum 1.068) and 30,117 as written. On blank
+  sky the two readings differ by 0.16 percent.
+- The kernel fit term. Under reference sources of 20,000, 60,000 and 200,000
+  the pull widths were 1.05, 1.14 and 1.39 with the closed form alone and
+  1.02, 1.03 and 1.02 with `kernel_fit_variance` added (sampling error 0.016).
+  The mean flux was high by 44, 119 and 367, about 0.2 percent of the
+  reference flux.
+- A sky ramp of one pixel sigma to each side of the target frame: the measured
+  factor was 11.68 against a median closed form of 1.60 with a constant
+  background, and 1.58 with `background_degree=1`. A ramp of 0.3 sigma gave
+  2.22 and passed the two standard error rule in 60 percent of runs.
+- A reference without a variance plane, zeros passed in its place and the
+  guard line deleted: the closed form returned exactly 1 and left a pull width
+  of 1.17. The measured factor was 1.66 and left 0.91.
 
 Doc-derived, not run (they need a GPU chain run or real repeated exposures):
 

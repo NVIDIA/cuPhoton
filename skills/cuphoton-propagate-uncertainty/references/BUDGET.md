@@ -109,7 +109,7 @@ Positions are in pixels relative to the candidate pixel (`x`, `y`). Fluxes are
 in image units. Without a PSF width the `psf_flux` columns are NaN except on
 one-lobe rows.
 
-Rebuild an error bar without one term on rows where `<q>_err` is finite:
+Rebuild an error bar without one term. A row whose `<q>_err` is NaN stays NaN:
 
 ```python
 import numpy as np
@@ -117,7 +117,8 @@ import numpy as np
 terms = ["fit", "corr", "kfit", "kmatch", "mis"]
 
 def error_without(catalog, q, term):
-    return np.sqrt(sum(catalog[f"{q}_err_{t}"] ** 2 for t in terms if t != term))
+    rest = np.sqrt(sum(catalog[f"{q}_err_{t}"] ** 2 for t in terms if t != term))
+    return np.where(np.isfinite(catalog[f"{q}_err"]), rest, np.nan)   # no bar where the chain gave none
 ```
 
 ## Checking scripts
