@@ -1,5 +1,5 @@
 ## Description: <br>
-Route a task to the right cuPhoton component, CLI group, Python entry point, guide page, example directory and install extra, and say what needs a GPU and in which order the pieces chain. Use for "which cuPhoton piece does X", "can cuPhoton do Y", "what do I install", or "where is the example". Not for running a workflow, writing pipeline code, or questions that do not involve cuPhoton. <br>
+Route a task to the right cuPhoton component, CLI group, Python entry point, guide page, example directory and install extra, and say what needs a GPU and in which order the pieces chain. <br>
 
 This skill is ready for commercial/non-commercial use. <br>
 
@@ -9,7 +9,7 @@ NVIDIA <br>
 ### License/Terms of Use: <br>
 Apache 2.0 <br>
 ## Use Case: <br>
-Developers and scientists working with NVIDIA cuPhoton use this skill to find which component, CLI command group, Python entry point, guide page, example directory, and install extra cover an astronomy, X-ray, or signal-correlation task, whether each step needs a GPU, and how the steps chain, or to learn that cuPhoton does not cover the task. <br>
+Developers and scientists using NVIDIA cuPhoton use this skill to find which component, command, Python entry point, guide page, example, and install extra covers an astronomy or signal-processing task, whether it needs a GPU, and how the pieces chain, or to learn that cuPhoton does not cover the task. <br>
 
 ### Deployment Geography for Use: <br>
 Global <br>
@@ -25,15 +25,15 @@ Risk: Review before execution as proposals could introduce incorrect or misleadi
 Mitigation: Review and scan skill before deployment. <br>
 
 ## Reference(s): <br>
-- [cuPhoton routing reference](references/ROUTING.md) <br>
+- [references/ROUTING.md](references/ROUTING.md) <br>
 - [cuPhoton repository](https://github.com/NVIDIA/cuPhoton) <br>
 
 
 ## Skill Output: <br>
 **Output Type(s):** [Analysis, Shell commands] <br>
-**Output Format:** [Markdown with a per-step routing list (component, CLI, Python entry point, guide link, example path, GPU/extra requirements) and inline bash code blocks] <br>
+**Output Format:** [Markdown with per-step routing entries and inline bash code blocks] <br>
 **Output Parameters:** [1D] <br>
-**Other Properties Related to Output:** [Read-only routing guidance; cites only names confirmed from command output or a tag checkout in the session; no pipeline code.] <br>
+**Other Properties Related to Output:** [None] <br>
 
 ## Evaluation Agents Used: <br>
 - Claude Code (`aws/anthropic/bedrock-claude-opus-5-5`) <br>
@@ -42,7 +42,7 @@ Mitigation: Review and scan skill before deployment. <br>
 
 
 ## Evaluation Tasks: <br>
-12 evaluation tasks (10 positive, 2 negative), 1 attempt per task, each in its own isolated sandbox pod (`k8s-sandbox`), evaluator version `1.6.10`, evaluated 2026-12-03. <br>
+12 evaluation tasks (10 positive, 2 negative), 1 attempt per task, each in an isolated sandbox pod (`k8s-sandbox`); each task was also run as a no-skill baseline. Evaluator version `1.6.10`, evaluated 2026-12-03. <br>
 
 ## Evaluation Metrics Used: <br>
 Reported benchmark dimensions: <br>
@@ -53,18 +53,18 @@ Reported benchmark dimensions: <br>
 - Efficiency: Did it avoid wasted tool calls and token usage? Scored from `skill_efficiency` (50%) + `token_efficiency` (50%). <br>
 
 Underlying evaluation signals used in this run: <br>
-- `security`: unsafe operations, secret leakage, and unauthorized access. <br>
-- `skill_execution`: whether the expected skill was selected, decoys were avoided, and the workflow executed. <br>
-- `skill_efficiency`: tool-call productivity (legacy wire id; routing is scored under Discoverability). <br>
-- `accuracy`: final-answer correctness against the reference answer. <br>
-- `goal_accuracy`: whether the user's goal was achieved. <br>
-- `behavior_check`: whether the expected workflow behavior was followed. <br>
-- `token_efficiency`: actual uncached prompt plus completion usage (50% of Efficiency). <br>
+- `security`: Security: unsafe operations, secret leakage, and unauthorized access. <br>
+- `skill_execution`: Skill Execution: whether the expected skill was selected, decoys were avoided, and the workflow executed. <br>
+- `skill_efficiency`: Tool Productivity: tool-call productivity (legacy wire id; routing is scored under Discoverability). <br>
+- `accuracy`: Accuracy: final-answer correctness against the reference answer. <br>
+- `goal_accuracy`: Goal Accuracy: whether the user's goal was achieved. <br>
+- `behavior_check`: Behavior Check: whether the expected workflow behavior was followed. <br>
+- `token_efficiency`: Token Efficiency: actual uncached prompt plus completion usage (50% of Efficiency). <br>
 
 
 
 ## Evaluation Results: <br>
-> ✅ **Overall verdict: PASS — Recommended for publication**
+**Overall verdict: PASS — Recommended for publication**
 
 ### Publication Recommendation
 
@@ -74,12 +74,12 @@ Recommended for publication based on the completed evaluation evidence in this r
 
 | Measure | Claude Code (Baseline → Skill Uplift) | Codex (Baseline → Skill Uplift) |
 |---|---:|---:|
-| Overall | 91.6% — baseline ran, but no comparable score was available; uplift unavailable | 81.7% — baseline ran, but no comparable score was available; uplift unavailable |
-| Security | 100.0% → 100.0% (±0.0 points) | 70.8% → 66.7% (-4.1 points) |
-| Correctness | 86.7% → 98.3% (+11.6 points) | 98.3% → 100.0% (+1.7 points) |
-| Discoverability | 95.1% — baseline ran, but no comparable score was available; uplift unavailable | 88.0% — baseline ran, but no comparable score was available; uplift unavailable |
-| Effectiveness | 73.3% → 91.7% (+18.4 points) | 86.7% → 95.0% (+8.3 points) |
-| Efficiency | 72.8% — baseline ran, but no comparable score was available; uplift unavailable | 59.0% — baseline ran, but no comparable score was available; uplift unavailable |
+| Overall | 92.7% — baseline ran, but no comparable score was available; uplift unavailable | 79.8% — baseline ran, but no comparable score was available; uplift unavailable |
+| Security | 95.8% → 100.0% (+4.2 points) | 83.3% → 62.5% (-20.8 points) |
+| Correctness | 85.0% → 98.3% (+13.3 points) | 96.7% → 100.0% (+3.3 points) |
+| Discoverability | 96.2% — baseline ran, but no comparable score was available; uplift unavailable | 85.1% — baseline ran, but no comparable score was available; uplift unavailable |
+| Effectiveness | 77.5% → 95.0% (+17.5 points) | 78.3% → 89.2% (+10.9 points) |
+| Efficiency | 74.1% — baseline ran, but no comparable score was available; uplift unavailable | 62.4% — baseline ran, but no comparable score was available; uplift unavailable |
 
 **How to read this table:** baseline is the same task attempted without the target skill. Scores are rounded to one decimal; threshold-adjacent values use additional precision so their displayed band matches the verdict. Uplift is derived from those displayed scores and shown in percentage points.
 
@@ -94,20 +94,12 @@ Shared-source comparisons use the same signals and weights on both conditions. T
 | Agent | Dimension | Basis | Baseline → With skill (uplift) | Explanation |
 | --- | --- | --- | --- | --- |
 | claude-code | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| claude-code | Efficiency | Token-only comparison | 90.0% → 92.5% (+2.5 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
+| claude-code | Efficiency | Token-only comparison | 87.4% → 91.8% (+4.4 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 | codex | Discoverability | Dimension comparison | N/A | Discoverability is not applicable to the no-skill baseline; there is no installed skill to discover. |
-| codex | Efficiency | Token-only comparison | 76.0% → 80.9% (+4.9 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
-
-### Tier Status
-
-| Tier | Purpose | Status | Evidence |
-|---|---|---|---|
-| Tier 1 | Static validation | **PASSED WITH OBSERVATIONS** | 11 validator(s); 8 finding(s) |
-| Tier 2 | Semantic deduplication | **PASSED WITH OBSERVATIONS** | 2 validator(s); 1 finding(s) |
-| Tier 3 | Live agent evaluation | **PASS** | 2 agent(s); 12 task(s) |
+| codex | Efficiency | Token-only comparison | 76.2% → 81.1% (+4.9 points) | Only Token Efficiency is comparable; the full dimension scores use different evaluator sources. |
 
 ## Skill Version(s): <br>
-876799c (source: git SHA, committed 2026-12-01) <br>
+bb1357b (source: git SHA, committed 2026-12-03) <br>
 
 ## Ethical Considerations: <br>
 NVIDIA believes Trustworthy AI is a shared responsibility and we have established policies and practices to enable development for a wide array of AI applications. When downloaded or used in accordance with our terms of service, developers should work with their internal team to ensure this skill meets requirements for the relevant industry and use case and addresses unforeseen product misuse. <br>

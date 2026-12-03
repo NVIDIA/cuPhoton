@@ -169,12 +169,13 @@ and state the requirement with each piece:
   bad-pixel masks to `reproject_masked_array`.
 - `cuphoton.ximage.preprocess.coadd` combines exposures along the last
   axis as an equal-weight masked mean or median (the default) and returns
-  the image only, with a last axis of length one. To exclude every
-  flagged xRep sample, use `flags == 0` as
-  the valid mask. Move the exposure axis of both arrays from first to
-  last, e.g. `coadd(np.moveaxis(images, 0, -1), np.moveaxis(flags == 0, 0, -1))`.
-  A pixel with no valid sample comes back as 0, not NaN. Mark it from
-  the valid mask.
+  the image only, with a last axis of length one. xRep sets no flag for
+  a NaN source pixel, so the valid mask of an xRep stack is
+  `valid = (flags == 0) & np.isfinite(images)`. Move the exposure axis
+  of both arrays from first to last, e.g.
+  `coadd(np.moveaxis(images, 0, -1), np.moveaxis(valid, 0, -1))`.
+  A pixel with no valid sample comes back as 0, not NaN. Mark it with
+  `~valid.any(axis=0)`.
   cuPhoton has no weighted coadd with a propagated variance map and
   no coadd command. The template builder of the chain example,
   `ReprojectedSources` in `examples/transient-chain/transient_chain/surveys/base.py`,

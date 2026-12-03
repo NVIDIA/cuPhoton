@@ -180,7 +180,8 @@ lines are case 08 with the transform reference = frame + (2, -1): a star at
 frame pixel (15, 15) belongs at reference pixel (17, 14), which only the
 inverted transform gives. The line on the hot pixel counts the resampled
 values that it changed by more than 0.5 and that the returned mask leaves
-at zero:
+at zero. The line on the NaN pixel counts the resampled values that are
+NaN where the returned mask is zero:
 
 ```bash
 python - <<'PY' 2>/dev/null
@@ -211,7 +212,7 @@ print("variance from reproject_masked_array:", round(float(np.nanmedian(propagat
 images = np.array([1.0, 5.0, 12.0]).reshape(3, 1, 1)
 flags = np.array([0, 0, 8]).reshape(3, 1, 1)
 samples = np.moveaxis(images, 0, -1)
-valid = np.moveaxis(flags == 0, 0, -1)
+valid = np.moveaxis((flags == 0) & np.isfinite(images), 0, -1)
 print("coadd mean, median:", coadd(samples, valid, method="mean").item(), coadd(samples, valid, method="median").item())
 print("coadd mean with variances 1, 100, 1:", coadd(samples, 1, np.array([[[1.0, 100.0, 1.0]]]), method="mean").item())
 print("coadd default, output shape:", coadd(samples, valid).item(), coadd(samples, valid).shape)
@@ -225,6 +226,13 @@ plain = reproject_array(hot, half, source_mask=dq, backend="cpu")
 full = reproject_masked_array(hot, np.ones_like(hot), dq, half, backend="cpu")
 leaked = lambda image, mask: int(((np.abs(image - 10.0) > 0.5) & (mask == 0)).sum())
 print("hot pixel, changed and unflagged:", leaked(plain.image, plain.mask), "with reproject_array,", leaked(full.image, full.mask), "with reproject_masked_array")
+
+gap = np.full((32, 32), 10.0)
+gap[15, 15] = np.nan  # one NaN pixel, no flag set
+holed = reproject_array(gap, half, source_mask=np.zeros((32, 32), np.int32), backend="cpu")
+print("NaN pixel, NaN and unflagged:", int((np.isnan(holed.image) & (holed.mask == 0)).sum()))
+blank = np.full((1, 1, 3), np.nan)
+print("coadd of NaN samples passed as valid:", coadd(blank, np.ones(blank.shape, bool)).item())
 PY
 WORK=$(mktemp -d)
 python -c "import numpy as np, sys; from astropy.io import fits; fits.PrimaryHDU(np.zeros((32, 32), np.float32)).writeto(sys.argv[1])" "$WORK/nowcs.fits"
@@ -244,6 +252,8 @@ coadd mean with variances 1, 100, 1: 6.0
 coadd default, output shape: 3.0 (1, 1, 1)
 coadd where no sample is valid: 0.0
 hot pixel, changed and unflagged: 32 with reproject_array, 0 with reproject_masked_array
+NaN pixel, NaN and unflagged: 36
+coadd of NaN samples passed as valid: 0.0
 inspect-image without a WCS: exit 1
 reproject-stack without a WCS: exit 1
 0
