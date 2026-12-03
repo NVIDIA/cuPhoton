@@ -35,6 +35,10 @@
 *.pptx filter=lfs diff=lfs merge=lfs -text
 *.ipynb filter=lfs diff=lfs merge=lfs -text
 
+# Agent-skill evaluation fixtures are small and are signed byte for byte by
+# NVSkills CI, which reads them without fetching LFS objects. Keep them in Git.
+/skills/*/evals/files/** -filter -diff -merge -text
+
 # Keep small, output-free walkthroughs readable in code reviews.
 /examples/imaging-pipeline/run_imaging_pipeline.ipynb -filter diff merge text eol=lf
 /examples/model-sky/model-sky.ipynb -filter diff merge text eol=lf
