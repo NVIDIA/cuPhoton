@@ -48,11 +48,16 @@ For example, after identifying `SCI` and `DQ` version 2 on the same pixel
 grid, read rows 4–11 and columns 9–20. Adapt the selectors and bounds to the
 inventory. A section uses zero-based, stop-exclusive, unit-step slices in
 `(y, x)` order and must fit every selected plane. The example rejects a
-quality plane whose shape or linear WCS cards differ from the science plane.
-For a quality plane without WCS cards, confirm from the instrument
-documentation that it shares the science pixel grid.
+quality plane whose shape differs from the science plane, or whose celestial
+WCS puts the corners or the center of the science plane more than 0.01 pixel
+away. Comparing header cards is not enough: two headers can describe
+different grids with cards that the other one lacks. When either plane has
+no celestial WCS, confirm from the instrument documentation that the two
+share a pixel grid.
 
 ```python
+import numpy as np
+from astropy.wcs import WCS
 from cuphoton.core.fits_io import read_fits_images
 
 def select(name, version):
@@ -65,9 +70,15 @@ def select(name, version):
 sci, dq = select("SCI", 2), select("DQ", 2)
 if dq.shape != sci.shape:
     raise ValueError("DQ and SCI have different shapes")
-for key in ("CRPIX1", "CRPIX2", "CRVAL1", "CRVAL2", "CD1_1", "CD1_2", "CD2_1", "CD2_2"):
-    if key in sci.header and key in dq.header and sci.header[key] != dq.header[key]:
-        raise ValueError(f"DQ and SCI differ in {key}")
+sci_wcs, dq_wcs = WCS(sci.header), WCS(dq.header)
+if sci_wcs.has_celestial and dq_wcs.has_celestial:
+    ny, nx = sci.shape
+    x = np.array([0, nx - 1, 0, nx - 1, (nx - 1) / 2])
+    y = np.array([0, 0, ny - 1, ny - 1, (ny - 1) / 2])
+    sky = sci_wcs.celestial.pixel_to_world(x, y)
+    qx, qy = dq_wcs.celestial.world_to_pixel(sky)
+    if not np.all(np.hypot(qx - x, qy - y) <= 0.01):
+        raise ValueError("DQ and SCI differ by more than 0.01 pixel")
 section = (slice(4, 12), slice(9, 21))
 result = read_fits_images(path, [sci.hdu, dq.hdu], section=section,
                           reader="auto", device=False)

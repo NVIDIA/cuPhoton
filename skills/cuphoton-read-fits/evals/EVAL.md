@@ -476,6 +476,62 @@ SCI 2: electron/s
 HISTORY: BUNIT changed after flux calibration
 ```
 
+The grid check of the example in `SKILL.md`. The block runs the first two
+Python blocks of `SKILL.md` on files that it writes to a temporary directory.
+Science pixel (y, x) = (6, 12) is saturated, flag 8. The mirrored quality
+plane stores the same flags with the x axis reversed. Its header records the
+reversal in `CDELT1` only: the `CRPIX` and `CRVAL` cards equal those of the
+science plane. A comparison of the `CRPIX`, `CRVAL` and `CD` cards accepts
+that plane and reads flag 0 at the saturated pixel:
+
+```bash
+python - <<'EOF'
+import contextlib
+import io
+import re
+import tempfile
+from pathlib import Path
+
+import numpy as np
+from astropy.io import fits
+
+fence = "`" * 3
+blocks = re.findall(fence + r"python\n(.*?)" + fence, Path("SKILL.md").read_text(), re.S)
+example = blocks[0] + blocks[1]  # the inventory, then the read of SCI and DQ version 2
+
+def exposure(path, dq_grid):
+    shape = (16, 24)
+    cards = {"CTYPE1": "RA---TAN", "CTYPE2": "DEC--TAN", "CRVAL1": 150.1, "CRVAL2": 2.2,
+             "CRPIX1": 12.5, "CRPIX2": 8.5, "CDELT1": -5.5e-5, "CDELT2": 5.5e-5}
+    flags = np.zeros(shape, np.int16)
+    flags[6, 12] = 8
+    sci = fits.ImageHDU(np.ones(shape, np.float32), name="SCI", ver=2)
+    sci.header.update(cards)
+    dq = fits.ImageHDU(flags[:, ::-1] if dq_grid == "mirrored" else flags, name="DQ", ver=2)
+    if dq_grid != "no WCS":
+        dq.header.update({**cards, "CDELT1": 5.5e-5} if dq_grid == "mirrored" else cards)
+    fits.HDUList([fits.PrimaryHDU(), sci, dq]).writeto(path)
+
+with tempfile.TemporaryDirectory() as tmp:
+    for dq_grid in ("same", "mirrored", "no WCS"):
+        path = str(Path(tmp) / f"{dq_grid}.fits")
+        exposure(path, dq_grid)
+        scope = {}
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                exec(example.replace('"exposure.fits"', repr(path)), scope)
+            print(f"DQ grid {dq_grid}: flag read at science pixel (6, 12) is", int(scope["quality"][2, 3]))
+        except ValueError as error:
+            print(f"DQ grid {dq_grid}: ValueError: {error}")
+EOF
+```
+
+```text
+DQ grid same: flag read at science pixel (6, 12) is 8
+DQ grid mirrored: ValueError: DQ and SCI differ by more than 0.01 pixel
+DQ grid no WCS: flag read at science pixel (6, 12) is 8
+```
+
 ### Verification
 
 Every value in an `expected_output`, and every wrong value that an assertion
