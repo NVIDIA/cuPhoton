@@ -43,18 +43,18 @@ Documents that span components:
 | Task | Python | Commands |
 |---|---|---|
 | List image HDUs, read planes or cutouts | `cuphoton.core.fits_io.inspect_fits_images`, `read_fits_images` | none. `cuphoton xdr benchmark-fits` only times GPU reads |
-| Load a batch of FITS files to GPU memory | `cuphoton.xdr.batch_to_device` | none |
+| Load a batch of FITS files to GPU memory | `cuphoton.xdr.batch_to_device`, which reads HDU 1 of each file unless `hdu_indices` says otherwise. It does not run the checks of `read_fits_images`: a GZIP-compressed image with `BZERO` (unsigned 16-bit) or `BLANK` comes back as the stored integers, with no error. Give it only HDUs whose `xdr_unsupported_reason` from `inspect_fits_images` is `None`. For the rest, call `read_fits_images` with `reader="auto"` and `device=True` | none |
 | Reproject onto a grid, from the celestial WCS in FITS headers, image planes only | `cuphoton.xrep.reproject_fits`; `build_stack_spec_from_fits` with `reproject_stack` | `cuphoton xrep inspect-image`, `reproject-image`, `reproject-stack`. None reads or writes a variance plane |
 | Reproject an image with its variance plane and mask | `cuphoton.xrep.make_wcs_pair_transform` (two Astropy `WCS` objects), `ReprojectionSpec`, `BBox`, `reproject_masked_array` | none |
-| Resample arrays through a known destination-to-source pixel mapping, no headers | `cuphoton.xrep.ReprojectionSpec`, `BBox`, `reproject_array`, `reproject_masked_array` | none |
+| Resample arrays through a known destination-to-source pixel mapping, no headers | `cuphoton.xrep.ReprojectionSpec`, `BBox`, `reproject_array`, `reproject_masked_array`. The spec interpolates the mapping between points 100 pixels apart: set `mapping_grid_step=1` for a mapping with distortion. With a source mask, `reproject_array` flags only the bilinear neighbors of a bad pixel, and `reproject_masked_array` flags every pixel that its value reached | none |
 | Fit a matching kernel and subtract | `cuphoton.xpois.solve_constant_kernel`, `solve_spatial_als` | `cuphoton xpois fit-kernel`, `subtract`, `fit-batch`, `evaluate-subtraction` |
-| Find residual peaks, cut stamps | `cuphoton.xpois.standardize_constant_kernel_residual`, `residual_hotspot_table(..., max_regions=None)` for all regions (`identify_residual_hotspots` defaults to eight), `window_stamps` | none for a full list. `cuphoton xpois fit-kernel` and `subtract` write the 8 strongest 5-sigma residual regions to `artifacts/review_hotspots.json` unless run with `--no-review` |
-| Flux and position of one source | `cuphoton.xfit.fit_single_sources`, `forced_psf_photometry` | none |
+| Find residual peaks, cut stamps | `cuphoton.xpois.standardize_constant_kernel_residual`, `residual_hotspot_table(..., max_regions=None)` for all regions (`identify_residual_hotspots` defaults to eight), `window_stamps`. The regions are cut on the absolute residual: `peak_residual` is negative for one that faded | none for a full list. `cuphoton xpois fit-kernel` and `subtract` write the 8 strongest 5-sigma residual regions to `artifacts/review_hotspots.json` unless run with `--no-review` |
+| Flux and position of one source | `cuphoton.xfit.fit_single_sources`, whose `flux` is a magnitude (signed value: `np.sign(sources.parameters[:, 0]) * sources.flux`), and `forced_psf_photometry`, whose `flux` is signed | none |
 | Dipole fits and quality flags | `cuphoton.xfit.fit_dipoles`, `derived_dipole_quantities`, `dipole_quality_flags` | `cuphoton xfit data-inspect`, `data-validate`, `fit-dipoles` |
 | Correlated-noise factors for error bars | `cuphoton.xpois.correlation_factor`, `empirical_correlation_factor`, `empty_positions`, `forced_flux_at`, `psf_weights`; `cuphoton.xrep.resampling_weights_at` | none |
 | Train a real/bogus model | `cuphoton.xscan.training` | `cuphoton xscan data-validate`, `data-check-training-labels`, `train-inada-pair`, `train-inada-triplet` |
-| Score candidates | `cuphoton.xscan.training.load_model_from_checkpoint`, then call the returned model on a float32 cutout tensor (runs on a CPU). `predict_tensors` and `cuphoton.xscan.fits_inference.predict_fits` both need an explicit CUDA device | `cuphoton xscan infer-real-bogus` on a packaged dataset (runs on a CPU), `evaluate-real-bogus`, `review-queue` |
-| Combine registered exposures with equal weights | `cuphoton.ximage.preprocess.coadd`: masked mean or median along the last axis, image only, no variance. For an xRep stack, use `flags == 0` to select unflagged samples and move the exposure axis of images and valid mask from first to last. It is not listed in `cuphoton.ximage.__all__` | none. `cuphoton ximage evaluate-reconstruction` uses it for its comparison image, chosen with `--coadd-method` |
+| Score candidates | `cuphoton.xscan.training.load_model_from_checkpoint` takes the run directory and returns the model, the checkpoint, and the performance settings. Call the model on a float32 cutout tensor (runs on a CPU). It returns logits: the score is their sigmoid, which the inference commands write as probabilities. `predict_tensors` and `cuphoton.xscan.fits_inference.predict_fits` both need an explicit CUDA device | `cuphoton xscan infer-real-bogus` on a packaged dataset (runs on a CPU), `evaluate-real-bogus`, `review-queue` |
+| Combine registered exposures with equal weights | `cuphoton.ximage.preprocess.coadd`: masked mean or median (the default) along the last axis, image only, no variance. The result keeps a last axis of length one and holds 0 where no sample is valid. For an xRep stack, use `flags == 0` to select unflagged samples and move the exposure axis of images and valid mask from first to last. It is not listed in `cuphoton.ximage.__all__` | none. `cuphoton ximage evaluate-reconstruction` uses it for its comparison image, chosen with `--coadd-method` |
 | Reconstruct from registered frames | `cuphoton.ximage.validate_bundle`; `cuphoton.ximage.workflows.run_reconstruction`, `run_psf_solve` | `cuphoton ximage data-validate`, `reconstruct-l2`, `reconstruct-rho`, `psf-solve-adam`, `psf-solve-mm`, `evaluate-reconstruction` |
 | X-ray pump-probe traces | `cuphoton.xray.hdf5.load_hdf5_pair_roi_trace`; `cuphoton.xray.linear_prediction.linear_prediction_numpy`, `model_order_sweep` | `cuphoton xray doctor`, `data-probe`, `extract-trace`, `model-order-sweep`, `detector-mask`, `detector-artifacts` |
 | Delay or cross-spectrum of sampled signals | `cuphoton.xbeam.ArraySource`, `Hdf5Source`, `CorrelationSpec`, `correlate_series` | `cuphoton xbeam correlate-series` |
@@ -131,9 +131,14 @@ Checked by searching the installed package and the tree. cuPhoton has:
   mapping that the caller already has
 - no weighted coadd with a propagated variance map and no coadd command.
   `cuphoton.ximage.preprocess.coadd` is an equal-weight masked mean or
-  median that returns the image only
+  median that returns the image only. `ReprojectedSources` in
+  `examples/transient-chain/transient_chain/surveys/base.py` is an
+  equal-weight mean of reprojected frames with a combined variance, as
+  example code in the checkout
 - no gravitational-lens modeling
 - no trained xScan checkpoint
 - no X-ray event-list analysis
-- no training command other than xScan's `train-inada-pair` and
-  `train-inada-triplet`
+- no model training outside xScan. Its training commands are
+  `train-inada-pair` and `train-inada-triplet`. Its comparison commands
+  `reproduce-inada`, `reproduce-pair-triplet`, `reproduce-hsc-comparison`,
+  and `reproduce-hsc-xpois-sweep` train models too

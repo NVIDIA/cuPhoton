@@ -149,27 +149,48 @@ and state the requirement with each piece:
   `xdr_unsupported_reason`, on a CPU.
 - `cuphoton xfit` fits dipoles only. Single-source fits and forced PSF
   photometry are Python calls (`fit_single_sources`, `forced_psf_photometry`).
+  The `flux` of `fit_single_sources` is a magnitude. Its signed value is
+  `np.sign(sources.parameters[:, 0]) * sources.flux`. The `flux` of
+  `forced_psf_photometry` is signed.
 - xScan scores candidates that already exist and ships no trained
-  checkpoint. For all connected regions above threshold use
+  checkpoint. A model from `load_model_from_checkpoint` returns logits.
+  The score is their sigmoid, which `infer-real-bogus` and
+  `predict_tensors` return as probabilities. For all connected regions
+  above threshold use
   `cuphoton.xpois.residual_hotspot_table(..., max_regions=None)`.
   `identify_residual_hotspots` returns the strongest eight by default.
+  Both threshold the absolute residual, so they also list regions that
+  faded. The sign is in `peak_residual`.
 - An xRep stack is a cube of separate resampled images. No `xrep` command
-  and no stack call carries a variance plane. Route images that come with
-  variance planes to `reproject_masked_array`.
+  and no stack call carries a variance plane. Given a source mask, the
+  stack call, `reproject_array`, and `xrep reproject-image` flag only the
+  bilinear neighbors of a bad pixel. The default Lanczos kernel spreads
+  its value further. Route images that come with variance planes or
+  bad-pixel masks to `reproject_masked_array`.
 - `cuphoton.ximage.preprocess.coadd` combines exposures along the last
-  axis as an equal-weight masked mean or median and returns the image
-  only. To exclude every flagged xRep sample, use `flags == 0` as
+  axis as an equal-weight masked mean or median (the default) and returns
+  the image only, with a last axis of length one. To exclude every
+  flagged xRep sample, use `flags == 0` as
   the valid mask. Move the exposure axis of both arrays from first to
   last, e.g. `coadd(np.moveaxis(images, 0, -1), np.moveaxis(flags == 0, 0, -1))`.
+  A pixel with no valid sample comes back as 0, not NaN. Mark it from
+  the valid mask.
   cuPhoton has no weighted coadd with a propagated variance map and
-  no coadd command. xImage is a reconstruction that needs a PSF and a
+  no coadd command. The template builder of the chain example,
+  `ReprojectedSources` in `examples/transient-chain/transient_chain/surveys/base.py`,
+  takes an equal-weight mean of reprojected frames and combines their
+  variances. It is example code in the checkout, not an installed call.
+  xImage is a reconstruction that needs a PSF and a
   variance plane per frame and returns no output variance.
 - xRep's FITS route (the `xrep` commands, `reproject_fits`,
   `build_stack_spec_from_fits`) needs a valid celestial WCS in each
   header. `make_wcs_pair_transform` takes two Astropy `WCS` objects from
   any source. The array API needs neither. `reproject_array` with a
   `ReprojectionSpec` takes any known destination-to-source pixel mapping,
-  with no headers. Images whose mapping is unknown need an astrometric
+  with no headers. By default it evaluates the mapping every 100 pixels
+  and interpolates between, which is exact for an affine mapping. Set
+  `mapping_grid_step=1` for a mapping with distortion.
+  Images whose mapping is unknown need an astrometric
   solution first, and cuPhoton has no blind astrometric solver.
 - The end-to-end chain is `examples/transient-chain/` in the checkout,
   started with its `launch.py`. No `cuphoton` command runs it.

@@ -71,8 +71,10 @@ a checkout of the `v0.2.2` tag. It has four parts:
 
 Run these from the skill directory (the one that holds `SKILL.md`) on
 Linux, in an environment that has `pip install cuphoton==0.2.2` and no
-extra. Each block is followed by what it printed with 0.2.2. The last two
-blocks fetch from the public repository and need `git` and network access.
+extra. Each block is followed by what it printed with 0.2.2. The two
+blocks that read the tag tree (the paths and tag URLs, and the checkout
+block of `SKILL.md`) fetch from the public repository and need `git` and
+network access.
 
 Command groups, the commands of the groups the cases cite, and the
 `--executor` and `--devices` options (cases 01 to 10):
@@ -176,7 +178,9 @@ astropy
 Alignment, variance, and combining (cases 01, 07, 08, 09). The first two
 lines are case 08 with the transform reference = frame + (2, -1): a star at
 frame pixel (15, 15) belongs at reference pixel (17, 14), which only the
-inverted transform gives:
+inverted transform gives. The line on the hot pixel counts the resampled
+values that it changed by more than 0.5 and that the returned mask leaves
+at zero:
 
 ```bash
 python - <<'PY' 2>/dev/null
@@ -210,6 +214,17 @@ samples = np.moveaxis(images, 0, -1)
 valid = np.moveaxis(flags == 0, 0, -1)
 print("coadd mean, median:", coadd(samples, valid, method="mean").item(), coadd(samples, valid, method="median").item())
 print("coadd mean with variances 1, 100, 1:", coadd(samples, 1, np.array([[[1.0, 100.0, 1.0]]]), method="mean").item())
+print("coadd default, output shape:", coadd(samples, valid).item(), coadd(samples, valid).shape)
+print("coadd where no sample is valid:", coadd(samples, np.zeros_like(valid)).item())
+
+hot = np.full((32, 32), 10.0)
+hot[15, 15] = 1.0e4  # one hot pixel, flagged with bit 4
+dq = np.zeros((32, 32), np.int32)
+dq[15, 15] = 4
+plain = reproject_array(hot, half, source_mask=dq, backend="cpu")
+full = reproject_masked_array(hot, np.ones_like(hot), dq, half, backend="cpu")
+leaked = lambda image, mask: int(((np.abs(image - 10.0) > 0.5) & (mask == 0)).sum())
+print("hot pixel, changed and unflagged:", leaked(plain.image, plain.mask), "with reproject_array,", leaked(full.image, full.mask), "with reproject_masked_array")
 PY
 WORK=$(mktemp -d)
 python -c "import numpy as np, sys; from astropy.io import fits; fits.PrimaryHDU(np.zeros((32, 32), np.float32)).writeto(sys.argv[1])" "$WORK/nowcs.fits"
@@ -226,6 +241,9 @@ variance resampled as an image: 1.0
 variance from reproject_masked_array: 0.702
 coadd mean, median: 3.0 3.0
 coadd mean with variances 1, 100, 1: 6.0
+coadd default, output shape: 3.0 (1, 1, 1)
+coadd where no sample is valid: 0.0
+hot pixel, changed and unflagged: 32 with reproject_array, 0 with reproject_masked_array
 inspect-image without a WCS: exit 1
 reproject-stack without a WCS: exit 1
 0
@@ -290,11 +308,13 @@ threshold_sigma: 5.0, max_regions: 8,
 ```
 
 For case 01, compare the complete table with the default review list on
-sixteen isolated residual peaks above the five-sigma threshold.
+sixteen isolated residual peaks above the five-sigma threshold. Then make
+one of the sixteen negative, and fit a new and a faded source of flux 400.
 
 ```bash
 python - <<'PYTHON'
 import numpy as np
+from cuphoton.xfit import fit_single_sources, forced_psf_photometry
 from cuphoton.xpois import identify_residual_hotspots, residual_hotspot_table
 
 residual = np.zeros((20, 20))
@@ -302,11 +322,24 @@ residual[2:18:4, 2:18:4] = 10.0
 table = residual_hotspot_table(residual, robust_sigma=1.0, max_regions=None)
 review = identify_residual_hotspots(residual, robust_sigma=1.0)
 print(len(table["peak_y"]), len(review))
+
+residual[2, 2] = -10.0
+table = residual_hotspot_table(residual, robust_sigma=1.0, max_regions=None)
+print("regions:", len(table["peak_y"]), "| with peak_residual above zero:", int((table["peak_residual"] > 0).sum()))
+yy, xx = np.mgrid[-7:8, -7:8]
+lobe = 400 / (2 * np.pi * 1.5**2) * np.exp(-(xx**2 + yy**2) / (2 * 1.5**2))
+stamps = np.stack([lobe, -lobe])
+ones, centers = np.ones_like(stamps), np.zeros((2, 2))
+fit = fit_single_sources(stamps, ones, centers, psf_sigma=1.5)
+forced = forced_psf_photometry(stamps, ones, centers, 1.5)
+print("fit_single_sources flux:", fit.flux.round(1), "| signed:", (np.sign(fit.parameters[:, 0]) * fit.flux).round(1), "| forced_psf_photometry flux:", forced.flux.round(1))
 PYTHON
 ```
 
 ```text
 16 8
+regions: 16 | with peak_residual above zero: 15
+fit_single_sources flux: [400. 400.] | signed: [ 400. -400.] | forced_psf_photometry flux: [ 400. -400.]
 ```
 
 Paths and tag URLs in the expected outputs, against a checkout of the tag
@@ -407,7 +440,8 @@ Verified on a CPU with `pip install "cuphoton[torch]==0.2.2"` and the CPU
 build of PyTorch 2.15: the xScan quickstart of `examples/run_quickstarts.py`
 in the tag tree trained a model, `cuphoton xscan infer-real-bogus` scored its packaged
 dataset, a model loaded with `load_model_from_checkpoint` on a CPU device
-scored a cutout tensor, `predict_tensors` and `predict_fits` raised
+returned for a cutout tensor the logits that the command wrote, and their
+sigmoid equaled its probabilities, `predict_tensors` and `predict_fits` raised
 `device must be an explicit CUDA device like cuda:0` for a CPU device, and
 `examples/distributed-pipeline/prepare_example.py` ran. With PyTorch and
 without the `ximage` extra, the xImage solve, reconstruct, and evaluate
