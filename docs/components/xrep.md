@@ -56,6 +56,11 @@ GPUDirect Storage; it can also decode images using KvikIO compatibility I/O.
 
 ## Inspect and reproject one image
 
+For an input with `CPDIS` or `D2IMDIS` lookup tables, xRep reads them from
+the `WCSDVARR` and `D2IMARR` image extensions of the file and includes them in
+the mapping. The mapping is exact at `--mapping-grid-step 1`. A larger step
+interpolates it between grid points, as for SIP.
+
 The FITS input must contain a 2D image and a valid celestial WCS in the selected
 HDU:
 
@@ -104,7 +109,8 @@ uv run cuphoton xrep reproject-stack \
 ```
 
 The target retains rotation, reference-pixel shifts, and SIP distortion.
-Lookup-table distortions are unsupported. `--grid-crval-ra`,
+Lookup-table distortions (`CPDIS`, `D2IMDIS`) on the target are unsupported
+and stop the run. `--grid-crval-ra`,
 `--grid-crval-dec`, and `--pixel-scale-arcsec` conflict with `--target-wcs`.
 Interpolation and relative-area scaling use their existing settings; pixels
 outside each source footprint retain the normal NaN fill and invalid mask.
