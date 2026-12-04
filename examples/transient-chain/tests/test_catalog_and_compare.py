@@ -9,8 +9,10 @@ import sys
 import compare_catalogs
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
-from transient_chain import catalog
+from transient_chain import catalog, workload
 
 NAMES = (
     "amplitude",
@@ -61,6 +63,7 @@ def _full_table(n, rng):
             "bool": np.ones(n, bool),
             "object": np.array(["survey"] * n, dtype=object),
         }.get(dtype, rng.uniform(size=n))
+    t["fit_model"] = np.array(["dipole"] * n, dtype=object)
     t["ra"] = rng.uniform(size=n)
     t["dec"] = rng.uniform(size=n)
     return t
@@ -145,6 +148,143 @@ def test_empty_and_full_items_share_one_schema_and_merge_without_promotion():
     assert set(catalog.schema(NAMES)) <= set(
         full.columns
     )  # survey extras (visit, detector) come on top
+
+
+IDENTITY = {
+    "exposure_id": "1",
+    "ccd_id": "R22_S00",
+    "band": "r",
+    "visit": 1,
+    "detector": "R22_S00",
+    "airmass": 1.25,
+}
+TEXT_COLUMNS = (
+    "candidate_id",
+    "fit_model",
+    "sky_err_source",
+    "exposure_id",
+    "ccd_id",
+    "band",
+    "detector",
+    "astrometry",
+)
+
+
+def _write_item(path, n, *, identity=IDENTITY, sky_err_source="survey"):
+    table = (
+        _full_table(n, np.random.default_rng(n))
+        if n
+        else catalog.empty_table(NAMES)
+    )
+    if n:
+        table["sky_err_source"] = np.array([sky_err_source] * n, dtype=object)
+    frame = catalog.finish_table(
+        table, n, identity, "header-wcs-approx", "1", "R22_S00", NAMES
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    catalog.write_parquet(frame, path, identity)
+    return frame
+
+
+def test_empty_and_full_items_write_one_parquet_schema(tmp_path):
+    frame = _write_item(tmp_path / "full.parquet", 5)
+    _write_item(tmp_path / "unsourced.parquet", 3, sky_err_source=None)
+    _write_item(tmp_path / "empty.parquet", 0)
+    full, unsourced, empty = (
+        pq.read_table(tmp_path / f"{name}.parquet")
+        for name in ("full", "unsourced", "empty")
+    )
+
+    assert empty.num_rows == 0 and full.num_rows == 5
+    assert full.schema.equals(empty.schema)
+    assert full.schema.equals(unsourced.schema)
+    for name in TEXT_COLUMNS:
+        assert empty.schema.field(name).type == pa.string()
+    # An identity extra takes the type of its value, with or without rows.
+    assert empty.schema.field("visit").type == pa.int64()
+    assert empty.schema.field("airmass").type == pa.float64()
+    assert empty.schema.field("x").type == pa.int64()
+    assert empty.schema.field("noise_match_factor").type == pa.float32()
+    assert empty.schema.field("decision").type == pa.bool_()
+    assert not any(pa.types.is_null(field.type) for field in empty.schema)
+    # No promotion is needed, in either order.
+    assert pa.concat_tables([empty, full, unsourced]).num_rows == 8
+    assert pa.concat_tables([full, empty]).num_rows == 5
+    assert unsourced.column("sky_err_source").null_count == 3
+    back = pd.read_parquet(tmp_path / "full.parquet")
+    assert list(back.columns) == list(frame.columns)
+    assert list(back["candidate_id"]) == list(frame["candidate_id"])
+    np.testing.assert_array_equal(back["x"], frame["x"])
+    assert back["visit"].tolist() == [1] * 5
+
+
+def _round(root, items):
+    """Write one catalog per ``(rows, identity)`` and return the records."""
+    records = []
+    for index, (n, identity) in enumerate(items):
+        run_dir = f"items/{index}"
+        _write_item(root / run_dir / "catalog.parquet", n, identity=identity)
+        records.append(
+            {"status": "success", "run_dir": run_dir, "item_id": str(index)}
+        )
+    return records
+
+
+@pytest.mark.parametrize("rows", [(0, 4), (4, 0), (4, 3)])
+def test_round_merge_keeps_the_item_schema(tmp_path, rows):
+    records = _round(tmp_path, [(n, IDENTITY) for n in rows])
+    records.append({"status": "failed", "run_dir": "items/9", "item_id": "9"})
+
+    result = workload.finalize_round(tmp_path, records)
+    merged = pq.read_table(tmp_path / "catalog.parquet")
+    items = [
+        pq.read_table(tmp_path / f"items/{index}/catalog.parquet")
+        for index in range(len(rows))
+    ]
+
+    assert result["candidates"] == sum(rows) and result["items"] == len(rows)
+    assert result["failed"] == ["9"]
+    assert merged.schema.equals(items[0].schema)
+    assert merged.column("candidate_id").to_pylist() == [
+        value
+        for item in items
+        for value in item.column("candidate_id").to_pylist()
+    ]
+
+
+def test_round_of_empty_items_writes_typed_columns(tmp_path):
+    records = _round(tmp_path, [(0, IDENTITY), (0, IDENTITY)])
+
+    result = workload.finalize_round(tmp_path, records)
+    merged = pq.read_table(tmp_path / "catalog.parquet")
+
+    assert result["candidates"] == 0 and result["items"] == 2
+    assert merged.num_rows == 0
+    assert merged.schema.field("fit_model").type == pa.string()
+    assert not any(pa.types.is_null(field.type) for field in merged.schema)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "kind", "values"),
+    [
+        ({"airmass": 1}, {"airmass": 1.5}, pa.float64(), [1.0, 1.0, 1.5]),
+        ({"airmass": None}, {"airmass": 2}, pa.int64(), [None, None, 2]),
+        ({}, {"airmass": 2}, pa.int64(), [None, None, 2]),
+        ({"airmass": 2}, {}, pa.int64(), [2, 2, None]),
+    ],
+)
+def test_round_merge_promotes_differing_identity_extras(
+    tmp_path, first, second, kind, values
+):
+    base = {"exposure_id": "1", "ccd_id": "R22_S00", "band": "r"}
+    records = _round(tmp_path, [(2, base | first), (1, base | second)])
+
+    result = workload.finalize_round(tmp_path, records)
+    merged = pq.read_table(tmp_path / "catalog.parquet")
+
+    assert result["candidates"] == 3
+    assert merged.schema.field("airmass").type == kind
+    assert merged.column("airmass").to_pylist() == values
 
 
 def test_compare_counts_each_reference_once():

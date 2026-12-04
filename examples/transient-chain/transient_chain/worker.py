@@ -37,7 +37,7 @@ from typing import Any
 import numpy as np
 
 from . import ops, uq
-from .catalog import empty_table, finish_table
+from .catalog import empty_table, finish_table, write_parquet
 from .config import config_sha256, validate_config
 from .fitsio import PlaneReader
 from .surveys import make_adapter
@@ -771,17 +771,18 @@ class ChainWorker:
         # 11. write: the catalog and the summary are the only files this item
         # produces
         with timer("write"):
+            identity_columns = identity.columns()
             df = finish_table(
                 table,
                 n_cand,
-                identity.columns(),
+                identity_columns,
                 self.adapter.astrometry_label,
                 identity.exposure_id,
                 identity.ccd_id,
                 self.parameter_names,
             )
             catalog_path = output_dir / "catalog.parquet"
-            df.to_parquet(catalog_path, index=False)
+            write_parquet(df, catalog_path, identity_columns)
             del (
                 fit,
                 residual,
