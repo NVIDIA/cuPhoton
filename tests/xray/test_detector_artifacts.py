@@ -9,6 +9,7 @@ import sys
 import warnings
 from hashlib import sha256
 from pathlib import Path
+from threading import Barrier
 from types import SimpleNamespace
 
 import h5py
@@ -769,6 +770,109 @@ def test_detector_artifact_identity_distinguishes_serial_optout(identity):
     legacy = {"kind": "xray-detector-artifacts", "manifest_schema_version": 2}
     assert identity(legacy) == identity({**legacy, "batch_rows": True})
     assert identity(legacy) != identity({**legacy, "batch_rows": False})
+    assert identity(legacy) == identity(
+        {**legacy, "fit_threads": 1, "p2_solver": "serial-lstsq"}
+    )
+    assert identity(legacy) != identity({**legacy, "fit_threads": 4})
+    assert identity(legacy) != identity(
+        {**legacy, "p2_solver": "grouped-pinv"}
+    )
+
+
+def test_detector_grouped_p2_four_stream_masked_edges(tmp_path, monkeypatch):
+    import cuphoton.xray.linear_prediction as lp
+
+    cp = pytest.importorskip("cupy")
+    try:
+        if cp.cuda.runtime.getDeviceCount() < 1:
+            pytest.skip("no CUDA devices visible")
+    except cp.cuda.runtime.CUDARuntimeError as exc:
+        pytest.skip(f"CUDA runtime unavailable: {exc}")
+
+    _write_synthetic_hdf5_pair(
+        tmp_path, samples=48, rows=7, cols=9, dead_rows=(3,)
+    )
+    options = dict(
+        roi_dim=(9, 7),
+        tile_shape=(4, 4),
+        exclude_y=(AxisRange(1, 2),),
+        max_fit_failures=3,
+        fit_threads=4,
+    )
+    control = _build_synthetic_detector_artifacts(
+        tmp_path, tmp_path / "control", **options
+    )
+    grouped = lp._variable_p2_coefficients_cupy_batched_pinv
+    group_shapes = []
+
+    def record_group(time, traces, decay, frequency, counts, **kwargs):
+        count = int(decay.shape[1])
+        assert traces.shape[1] == len(time) == 47
+        assert all(mode_count == count for mode_count in cp.asnumpy(counts))
+        group_shapes.append((len(traces), len(time), count))
+        return grouped(time, traces, decay, frequency, counts, **kwargs)
+
+    monkeypatch.setattr(
+        lp, "_variable_p2_coefficients_cupy_batched_pinv", record_group
+    )
+    result = _build_synthetic_detector_artifacts(
+        tmp_path, tmp_path / "grouped", p2_solver="grouped-pinv", **options
+    )
+    assert any(rows > 1 for rows, _, _ in group_shapes)
+    assert result.batched_tiles == control.batched_tiles == 6
+    assert result.skipped_fits == control.skipped_fits == 3
+    assert result.failures == control.failures == 3
+    assert result.raw_fits == control.raw_fits == 15
+    manifest = json.loads(result.manifest_path.read_text())
+    assert manifest["p2_solver"] == "grouped-pinv"
+    assert manifest["fit_threads"] == 4
+    _assert_detector_outputs_match(
+        _load_detector_outputs(result.output_dir),
+        _load_detector_outputs(control.output_dir),
+    )
+
+
+@pytest.mark.parametrize("reject_first", [False, True])
+def test_concurrent_tile_fits_are_bounded_and_drain_on_exit(
+    monkeypatch, reject_first
+):
+    import cuphoton.xray.detector_artifacts as artifacts
+
+    cp = pytest.importorskip("cupy")
+    try:
+        if cp.cuda.runtime.getDeviceCount() < 1:
+            pytest.skip("no CUDA devices visible")
+    except cp.cuda.runtime.CUDARuntimeError as exc:
+        pytest.skip(f"CUDA runtime unavailable: {exc}")
+    started = Barrier(4, timeout=15)
+    prepared = []
+    finished = {}
+
+    def tiles():
+        for i in range(10):
+            prepared.append(i)
+            yield cp.asarray([i])
+
+    def fit(*, cp, tile, fit_options):
+        started.wait()
+        i = int(tile.get()[0])
+        finished[i] = cp.cuda.get_current_stream().ptr
+        if reject_first and i == 0:
+            raise RuntimeError("injected failure")
+        return i
+
+    monkeypatch.setattr(artifacts, "_fit_detector_tile", fit)
+    with artifacts._fit_detector_tiles(
+        cp=cp, tiles=tiles(), fit_options={}, fit_threads=4
+    ) as results:
+        if reject_first:
+            with pytest.raises(RuntimeError, match="injected failure"):
+                next(results)
+        else:
+            assert next(results) == 0
+    assert prepared == [0, 1, 2, 3]
+    assert set(finished) == set(prepared)
+    assert len(set(finished.values())) == 4
 
 
 def test_detector_artifacts_batches_default_rows_and_allows_optout(
@@ -1243,7 +1347,8 @@ def test_tdsfft_cupy_batches_last_axis():
     )
 
 
-def test_fit_detector_rows_batched_matches_serial_rows():
+@pytest.mark.parametrize("p2_solver", ["serial-lstsq", "grouped-pinv"])
+def test_fit_detector_rows_batched_matches_serial_rows(p2_solver):
     cupy = pytest.importorskip("cupy")
     try:
         if cupy.cuda.runtime.getDeviceCount() < 1:
@@ -1288,6 +1393,7 @@ def test_fit_detector_rows_batched_matches_serial_rows():
         traces_gpu=gpu_traces,
         components=6,
         padded_length=24,
+        p2_solver=p2_solver,
     )
 
     assert not np.any(expected[3]["amp"])
@@ -1677,6 +1783,67 @@ def test_detector_artifacts_cli_forwards_fit_and_storage_controls(
     assert captured["fit_method"] == "iterative"
     assert captured["iterative_options"].max_iterations == 40
     assert captured["iterative_options"].amplitude_l2 == 0.02
+    assert captured["fit_threads"] == 1
+    assert captured["p2_solver"] == "serial-lstsq"
+
+
+def test_detector_artifacts_cli_forwards_grouped_p2(tmp_path, monkeypatch):
+    import cuphoton.xray.detector_artifacts as artifacts
+
+    captured = {}
+
+    def build(**kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(to_dict=lambda: {"complete": True})
+
+    monkeypatch.setattr(artifacts, "build_detector_artifacts_cupy", build)
+    assert (
+        main(
+            [
+                "detector-artifacts",
+                "--h5dir",
+                str(tmp_path),
+                "--fon",
+                "on.h5",
+                "--foff",
+                "off.h5",
+                "--output-dir",
+                str(tmp_path / "out"),
+                "--fit-threads",
+                "4",
+                "--p2-solver",
+                "grouped-pinv",
+                "--json",
+            ]
+        )
+        == 0
+    )
+    assert captured["fit_method"] == "linear-prediction"
+    assert captured["fit_threads"] == 4
+    assert captured["p2_solver"] == "grouped-pinv"
+
+
+@pytest.mark.parametrize(
+    "options, message",
+    [
+        ({"fit_threads": 0}, "fit_threads"),
+        ({"fit_threads": True}, "fit_threads"),
+        ({"fit_threads": 5}, "fit_threads"),
+        ({"p2_solver": "other"}, "p2_solver"),
+        ({"fit_threads": 4, "fit_method": "iterative"}, "CuPy LP"),
+        (
+            {"p2_solver": "grouped-pinv", "fit_backend": "structured-gpu"},
+            "CuPy LP",
+        ),
+    ],
+)
+def test_detector_unsupported_group_options_fail_before_input(
+    tmp_path, options, message
+):
+    with pytest.raises(ValueError, match=message):
+        _build_synthetic_detector_artifacts(
+            tmp_path, tmp_path / "out", **options
+        )
 
 
 def test_iterative_artifact_build_never_uses_lp_batch(tmp_path, monkeypatch):
