@@ -75,6 +75,15 @@
   sidecar creation and radio shard merging. See the
   [xBeam guide](docs/xbeam/README.md) for installation and examples.
 
+### FITS reading
+
+- Read unsigned integer images that also have a `BLANK` card under Astropy
+  7.2.4 and 8.0.3. Those releases return them as floating point with NaN at
+  the nulls, and reads stopped with
+  `FITS image shape or dtype changed during read`. `inspect_fits_images` now
+  reports the dtype that the installed Astropy returns, which is unsigned
+  integer in earlier releases.
+
 ### xDR
 
 - `GpuImageReader.read()`, `batch_to_device` and `batch_to_device_stream`
