@@ -2813,6 +2813,24 @@ class DetectorArtifactsCommand(_XRayCommand):
         _default = "eigvals"
         _metavar = "{eigvals,roots}"
 
+    fit_threads = 1
+
+    class FitThreadsArg(IntegerInvariant):
+        _arg = "--fit-threads"
+        _help = "Bound concurrent CuPy LP detector tile fits (1..4)."
+        _required = False
+        _default = 1
+
+    p2_solver = "serial-lstsq"
+
+    class P2SolverArg(SetInvariant):
+        _arg = "--p2-solver"
+        _help = "Fit eligible P2 rows individually or by selected mode count."
+        _required = False
+        _set = {"serial-lstsq", "grouped-pinv"}
+        _default = "serial-lstsq"
+        _metavar = "{serial-lstsq,grouped-pinv}"
+
     fit_backend = "cupy"
 
     class FitBackendArg(SetInvariant):
@@ -4177,6 +4195,8 @@ def _detector_artifacts(args):
         p2_ridge_alpha=args.p2_ridge_alpha,
         roots_backend=args.roots_backend,
         fit_backend=args.fit_backend,
+        fit_threads=args.fit_threads,
+        p2_solver=args.p2_solver,
         structured_host_workers=args.structured_host_workers,
         structured_root_workers=args.structured_root_workers,
         structured_batch_rows=args.structured_batch_rows,

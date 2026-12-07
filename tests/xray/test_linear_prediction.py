@@ -1344,7 +1344,9 @@ def test_variable_artifacts_benchmark_runs_gpu_path_when_available():
     assert result.max_abs_chi2_diff < 1e-12
 
 
-@pytest.mark.parametrize("solver", ["grouped-pinv", "serial-lstsq"])
+@pytest.mark.parametrize(
+    "solver", ["grouped-pinv", "serial-lstsq", "grouped-lstsq"]
+)
 def test_public_variable_artifacts_cupy_batched_matches_cpu_reference(solver):
     cupy = pytest.importorskip("cupy")
     try:
@@ -1598,7 +1600,7 @@ def test_batched_pinv_cutoff_matches_lstsq_on_near_degenerate_design():
         mode_counts,
         solver="serial-lstsq",
     )
-    for solver in ("pinv", "grouped-pinv"):
+    for solver in ("pinv", "grouped-pinv", "grouped-lstsq"):
         _filtered, batched = (
             linear_prediction_variable_artifacts_cupy_batched(
                 gpu_time,

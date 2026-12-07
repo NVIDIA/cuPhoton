@@ -1022,15 +1022,23 @@ def linear_prediction_variable_artifacts_cupy_batched(
     the accepted variable-artifact workbench before the batched P2 solve.
     ``serial-lstsq`` retains the production row-wise least-squares solve while
     batching the artifact construction that follows it.
+    ``grouped-lstsq`` factors groups of equally shaped designs and applies
+    each factorization to its signal in the production reduction order.
     """
 
     if (window_length is None) != (polyorder is None):
         raise ValueError(
             "window_length and polyorder must be provided together"
         )
-    if solver not in ("pinv", "grouped-pinv", "serial-lstsq"):
+    if solver not in (
+        "pinv",
+        "grouped-pinv",
+        "serial-lstsq",
+        "grouped-lstsq",
+    ):
         raise ValueError(
-            "solver must be 'pinv', 'grouped-pinv', or 'serial-lstsq'"
+            "solver must be 'pinv', 'grouped-pinv', 'serial-lstsq', "
+            "or 'grouped-lstsq'"
         )
 
     try:
@@ -5002,13 +5010,14 @@ def _variable_p2_artifacts_cupy_batched_solver(
             angular_frequency,
             mode_counts,
         )
-    if solver == "grouped-pinv":
+    if solver in {"grouped-pinv", "grouped-lstsq"}:
         return _variable_p2_artifacts_cupy_grouped_pinv(
             time,
             traces,
             decay,
             angular_frequency,
             mode_counts,
+            reference_order=(solver == "grouped-lstsq"),
         )
     if solver == "serial-lstsq":
         return _variable_p2_artifacts_cupy_serial_lstsq(
@@ -5019,7 +5028,8 @@ def _variable_p2_artifacts_cupy_batched_solver(
             mode_counts,
         )
     raise ValueError(
-        "solver must be 'pinv', 'grouped-pinv', or 'serial-lstsq'"
+        "solver must be 'pinv', 'grouped-pinv', 'serial-lstsq', "
+        "or 'grouped-lstsq'"
     )
 
 
@@ -5029,6 +5039,8 @@ def _variable_p2_coefficients_cupy_batched_pinv(
     decay,
     angular_frequency,
     mode_counts,
+    *,
+    reference_order=False,
 ):
     import cupy as cp
 
@@ -5084,11 +5096,41 @@ def _variable_p2_coefficients_cupy_batched_pinv(
         int(xbar.shape[-2]),
         2 * mode_counts + 1,
     )
+    if reference_order:
+        return fit_time, active, _grouped_p2_lstsq(cp, xbar, signals, rcond)
     coefficients = cp.matmul(
         cp.linalg.pinv(xbar, rcond=rcond),
         signals[:, :, None],
     )[:, :, 0]
     return fit_time, active, coefficients
+
+
+def _grouped_p2_lstsq(cp, designs, signals, rcond):
+    """Apply the truncated inverse in the row solver's reduction order."""
+    if max(designs.shape[-2:]) <= 32:
+        # CuPy switches stacked small matrices to Jacobi SVD. Keep the
+        # row QR factorization at these sizes to preserve rank decisions.
+        return cp.stack(
+            [
+                cp.linalg.lstsq(design, signal, rcond=None)[0]
+                for design, signal in zip(designs, signals, strict=True)
+            ]
+        )
+    from cupyx import errstate
+
+    with errstate(linalg="raise"):
+        u, singular, vh = cp.linalg.svd(designs, full_matrices=False)
+    keep = singular > rcond[:, None] * singular[:, :1]
+    inverse = cp.where(keep, 1.0 / singular, 0.0)
+    # A materialized inverse and a batched GEMM both change the reduction
+    # tree. A near-null retained mode can amplify those differences into
+    # measurable changes in a detector amplitude.
+    return cp.stack(
+        [
+            cp.dot(vh[row].T, cp.dot(signal, u[row]) * inverse[row])
+            for row, signal in enumerate(signals)
+        ]
+    )
 
 
 def _variable_p2_cupy_batched_pinv(
@@ -5199,6 +5241,8 @@ def _variable_p2_artifacts_cupy_grouped_pinv(
     decay,
     angular_frequency,
     mode_counts,
+    *,
+    reference_order=False,
 ):
     import cupy as cp
 
@@ -5245,6 +5289,7 @@ def _variable_p2_artifacts_cupy_grouped_pinv(
                     mode_count,
                     dtype=cp.int64,
                 ),
+                reference_order=reference_order,
             )
         )
         if mode_count:

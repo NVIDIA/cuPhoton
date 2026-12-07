@@ -7,10 +7,12 @@ from __future__ import annotations
 import json
 import shutil
 import tempfile
+from collections import deque
 from collections.abc import Iterable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 from time import perf_counter
@@ -309,6 +311,8 @@ def build_detector_artifacts_cupy(
     p2_ridge_alpha: float = 0.0,
     roots_backend: str = "eigvals",
     batch_rows: bool = True,
+    fit_threads: int = 1,
+    p2_solver: str = "serial-lstsq",
     fit_backend: str = "cupy",
     structured_host_workers: int = 8,
     structured_root_workers: int = 1,
@@ -351,6 +355,11 @@ def build_detector_artifacts_cupy(
     and diagnostics. The default batches eligible rows and retains the
     existing row-local fallback. The chosen mode is recorded in the manifest
     and distinguished by its configuration and resume identities.
+    For the CuPy LP backend, ``fit_threads=2..4`` processes independent
+    tiles on bounded CUDA streams. In an eligible batch
+    ``p2_solver="grouped-pinv"`` fits independent rows with the same
+    sample count and selected mode count together. P1 and root selection
+    remain row-local, and detector artifacts retain their original order.
     """
 
     if artifact_layout not in ARTIFACT_LAYOUTS:
@@ -362,6 +371,14 @@ def build_detector_artifacts_cupy(
     _require_nonnegative("fit_trailing_drop", fit_trailing_drop)
     _require_nonnegative("integrate_pixels", integrate_pixels)
     _require_positive("components", components)
+    if type(fit_threads) is not int or not 1 <= fit_threads <= 4:
+        raise ValueError("fit_threads must be an integer from 1 through 4")
+    if p2_solver not in ("serial-lstsq", "grouped-pinv"):
+        raise ValueError("p2_solver must be serial-lstsq or grouped-pinv")
+    if (fit_threads != 1 or p2_solver != "serial-lstsq") and (
+        fit_backend != "cupy" or fit_method != "linear-prediction"
+    ):
+        raise ValueError("fit_threads and p2_solver require CuPy LP fitting")
     _require_finite_nonnegative("p2_ridge_alpha", p2_ridge_alpha)
     iterative_options = validate_detector_fit_options(
         fit_method, iterative_options, p2_ridge_alpha
@@ -644,10 +661,10 @@ def build_detector_artifacts_cupy(
                 ),
             )
             if fit_backend == "cupy":
-                fit_tiles = _fit_detector_tiles
+                fit_tiles = partial(
+                    _fit_detector_tiles, fit_threads=fit_threads
+                )
             else:
-                from functools import partial
-
                 from ._detector_structured import fit_structured_tiles
 
                 fit_tiles = partial(
@@ -728,6 +745,7 @@ def build_detector_artifacts_cupy(
 
             fit_options = {
                 "batch_rows": batch_rows,
+                "p2_solver": p2_solver,
                 "components": components,
                 "fit_method": fit_method,
                 "iterative_options": iterative_options,
@@ -920,6 +938,8 @@ def build_detector_artifacts_cupy(
         if fit_backend == "cupy"
         else "structured-rds",
         "batch_rows": bool(batch_rows),
+        "fit_threads": fit_threads,
+        "p2_solver": p2_solver,
         "savgol_window": int(savgol_window),
         "savgol_polyorder": int(savgol_polyorder),
         "amp_threshold": float(amp_threshold),
@@ -2211,6 +2231,7 @@ def _fit_detector_tile(
                 traces_gpu=traces_gpu,
                 components=fit_options["components"],
                 padded_length=fit_options["padded_length"],
+                p2_solver=fit_options["p2_solver"],
             )
         except fit_error_types:
             # A failed batch retains the existing row-local retry semantics.
@@ -2220,7 +2241,7 @@ def _fit_detector_tile(
     row_options = {
         key: value
         for key, value in fit_options.items()
-        if key != "batch_rows"
+        if key not in {"batch_rows", "p2_solver"}
     }
 
     def fit_rows():
@@ -2255,17 +2276,56 @@ def _fit_detector_tile(
 
 
 @contextmanager
-def _fit_detector_tiles(*, cp, tiles, fit_options):
-    results = (
-        _fit_detector_tile(
-            cp=cp, tile=tile, fit_options=fit_options, eager=False
+def _fit_detector_tiles(*, cp, tiles, fit_options, fit_threads=1):
+    if fit_threads == 1:
+        results = (
+            _fit_detector_tile(
+                cp=cp, tile=tile, fit_options=fit_options, eager=False
+            )
+            for tile in tiles
         )
-        for tile in tiles
-    )
+    else:
+        results = _fit_detector_tiles_concurrent(
+            cp, tiles, fit_options, fit_threads
+        )
     try:
         yield results
     finally:
         results.close()
+
+
+def _fit_detector_tiles_concurrent(cp, tiles, fit_options, fit_threads):
+    device_id = cp.cuda.runtime.getDevice()
+    streams = [cp.cuda.Stream(non_blocking=True) for _ in range(fit_threads)]
+
+    def fit_on_stream(tile, stream, ready):
+        with cp.cuda.Device(device_id), stream:
+            stream.wait_event(ready)
+            try:
+                return _fit_detector_tile(
+                    cp=cp, tile=tile, fit_options=fit_options
+                )
+            finally:
+                # The producer owns the input arrays until the worker drains.
+                stream.synchronize()
+
+    pending: deque[Future[_FittedDetectorTile]] = deque()
+    with ThreadPoolExecutor(max_workers=fit_threads) as pool:
+        try:
+            for index, tile in enumerate(tiles):
+                ready = cp.cuda.Event(disable_timing=True)
+                ready.record()
+                stream = streams[index % fit_threads]
+                pending.append(
+                    pool.submit(fit_on_stream, tile, stream, ready)
+                )
+                if len(pending) == fit_threads:
+                    yield pending.popleft().result()
+            while pending:
+                yield pending.popleft().result()
+        finally:
+            for future in pending:
+                future.cancel()
 
 
 def _fit_error_types(cp) -> tuple[type[BaseException], ...]:
@@ -2394,11 +2454,13 @@ def _fit_detector_rows_batched(
     traces_gpu,
     components: int,
     padded_length: int,
+    p2_solver: str = "serial-lstsq",
 ) -> tuple[dict[str, np.ndarray] | None, ...]:
-    """Batch row artifacts and FFTs without changing P1/P2 solve semantics.
+    """Fit a tile of rows sharing a common sample grid and batch the FFTs.
 
-    P1 (SVD and companion roots) and the P2 least-squares solve still run
-    one row at a time. A row whose P1 raises a fit error is returned as
+    P1 (SVD and companion roots) runs one row at a time. P2 solves one
+    least-squares problem per row or batches them by selected mode count.
+    A row whose P1 raises a fit error is returned as
     ``None`` so the caller can refit it serially and keep row-local failure
     accounting; the remaining rows stay on the batched artifact path.
     """
@@ -2436,7 +2498,7 @@ def _fit_detector_rows_batched(
         modes.decay,
         modes.angular_frequency,
         modes.mode_counts,
-        solver="serial-lstsq",
+        solver="grouped-lstsq" if p2_solver == "grouped-pinv" else p2_solver,
     )
     fft_frequency, fft_value = _tdsfft_cupy(cp, time_gpu, traces_gpu)
 
@@ -3701,6 +3763,10 @@ def _detector_artifact_stable_manifest_keys(
     # Omitted or enabled batching retains the pre-opt-out identity.
     if not manifest.get("batch_rows", True):
         payload["batch_rows"] = False
+    if manifest.get("fit_threads", 1) != 1:
+        payload["fit_threads"] = manifest["fit_threads"]
+    if manifest.get("p2_solver", "serial-lstsq") != "serial-lstsq":
+        payload["p2_solver"] = manifest["p2_solver"]
     if int(manifest.get("manifest_schema_version", 1)) >= 2:
         diagnostics = manifest.get("fit_diagnostics") or {}
         payload["fit_diagnostics_level"] = diagnostics.get("level")
@@ -3807,6 +3873,10 @@ def detector_artifact_resume_identity(manifest: dict[str, Any]) -> str:
     # Omitted or enabled batching retains the pre-opt-out identity.
     if not manifest.get("batch_rows", True):
         payload["batch_rows"] = False
+    if manifest.get("fit_threads", 1) != 1:
+        payload["fit_threads"] = manifest["fit_threads"]
+    if manifest.get("p2_solver", "serial-lstsq") != "serial-lstsq":
+        payload["p2_solver"] = manifest["p2_solver"]
     if int(manifest.get("manifest_schema_version", 1)) >= 2:
         diagnostics = manifest.get("fit_diagnostics") or {}
         payload["fit_diagnostics_level"] = diagnostics.get("level")
