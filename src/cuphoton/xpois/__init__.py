@@ -6,6 +6,11 @@
 
 from cuphoton import __version__
 
+from ._pipeline import (
+    ConstantKernelPipeline,
+    ExposureFitError,
+    ExposureResult,
+)
 from .correlation import (
     CorrelationFactorResult,
     EmpiricalCorrelationFactor,
@@ -31,12 +36,14 @@ from .ois import (
     ConstantKernelFitResult,
     DeviceConstantKernelFitResult,
     GaussianBasisComponent,
+    PreparedConstantKernelReference,
     SeparableKernelFitResult,
     background_design,
     build_compact_source_stamp_mask,
     build_gaussian_polynomial_basis,
     evaluate_background_model,
     make_stamp_mask,
+    prepare_constant_kernel_reference,
     resolve_backend,
     solve_constant_kernel,
     solve_constant_kernel_device,
@@ -66,11 +73,15 @@ __all__ = [
     "BasisTerm",
     "ConstantKernelFitResult",
     "ConstantKernelNoiseResult",
+    "ConstantKernelPipeline",
     "CorrelationFactorResult",
     "DeviceConstantKernelFitResult",
     "EmpiricalCorrelationFactor",
+    "ExposureFitError",
+    "ExposureResult",
     "GaussianBasisComponent",
     "KernelFitCovariance",
+    "PreparedConstantKernelReference",
     "SeparableKernelFitResult",
     "SpatialALSConfig",
     "SpatialALSFitResult",
@@ -92,6 +103,7 @@ __all__ = [
     "kernel_fit_variance",
     "load_image_array",
     "make_stamp_mask",
+    "prepare_constant_kernel_reference",
     "psf_weights",
     "resampling_variance_factor",
     "residual_hotspot_table",

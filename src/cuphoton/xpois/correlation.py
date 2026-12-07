@@ -21,6 +21,7 @@ PSF flux or a PSF position.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -481,6 +482,19 @@ def empirical_correlation_factor(
         ratio.
     """
 
+    return _empirical_correlation_factor(
+        residual, residual_variance, weights, positions
+    )
+
+
+def _empirical_correlation_factor(
+    residual: Any,
+    residual_variance: Any,
+    weights: Any,
+    positions: Any,
+    *,
+    contract: Callable[[str, Any, Any], Any] | None = None,
+) -> EmpiricalCorrelationFactor:
     xp = _array_module(residual, residual_variance)
     residual_arr = _real_2d_array(xp, "residual", residual)
     variance_arr = _real_2d_array(xp, "residual_variance", residual_variance)
@@ -507,8 +521,9 @@ def empirical_correlation_factor(
     keep = usable[:, None, None]
     data = xp.where(keep, data, 0.0)
     variance = xp.where(keep, variance, 1.0)
-    sums = xp.einsum("qyx,nyx->nq", w, data)
-    predicted = xp.einsum("qyx,nyx->nq", w**2, variance)
+    contract = xp.einsum if contract is None else contract
+    sums = contract("qyx,nyx->nq", w, data)
+    predicted = contract("qyx,nyx->nq", w**2, variance)
     if used < 2:
         robust = plain = xp.full(w.shape[0], xp.nan)
     else:

@@ -42,6 +42,57 @@ The native background polynomial degree must be between 0 and 31.
 filtering and scoring in precompiled CUDA, while retaining ordered host
 selection. Automatic backend selection is unchanged.
 
+## Repeated constant-kernel fits
+
+For a dense native fit, pass `projection="separable"` to
+`solve_constant_kernel` to evaluate the Gaussian-polynomial basis with FP64
+line filters. The default `projection="dense"` gathers the selected patches
+and is useful for sparse stamp masks. When several exposures use the same
+reference, prepare its projected planes once. Each exposure supplies its own
+target, variance and fit mask. Pass the same basis and kernel options used
+at preparation. Native imaging requires device or managed buffers on the active
+GPU. For host inputs, use CuPy with its experimental unified-memory
+programming mode disabled (the default).
+
+```python
+from cuphoton.xpois import (
+    GaussianBasisComponent,
+    prepare_constant_kernel_reference,
+    solve_constant_kernel,
+)
+
+components = [GaussianBasisComponent(1.5, 2), GaussianBasisComponent(3.0, 1)]
+prepared = prepare_constant_kernel_reference(reference, components)
+for target, variance, mask in exposures:
+    fit = solve_constant_kernel(
+        prepared, target, components, variance=variance, fit_mask=mask,
+        backend="native",
+    )
+    consume(fit.residual)
+```
+
+`prepared.nbytes` gives the device storage retained by the snapshot. To
+overlap independent host exposures, use a bounded pipeline on the same GPU.
+It yields host results in input order. `latency_ms` measures time from input
+staging until the result is ready. `delivery_latency_ms` also includes the
+wait for earlier results and for the caller to advance the iterator.
+
+```python
+from cuphoton.xpois import ConstantKernelPipeline
+
+with ConstantKernelPipeline(
+    prepared, components, depth=2,
+) as pipeline:
+    for exposure in pipeline.solve(exposures):
+        consume(exposure.result.residual)
+```
+
+Choose the projection and concurrency for the mask density, device-memory
+budget and required delivery latency. The [GPU measurements and adoption
+guidance](../../examples/benchmarks/xpois_ozaki/RESULTS.md) also cover the
+high-background photometry checks and the separate blank-sky uncertainty
+diagnostic.
+
 ## Input and output contract
 
 The reference and target are same-shaped 2D FITS or NPY images. The optional
