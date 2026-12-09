@@ -1,0 +1,86 @@
+{
+  "source": "STScI Dataset M Roman commissioning flight data",
+  "article": "https://roman-docs.stsci.edu/roman-news-hub/roman-commissioning-datasets/high-cadence-time-series-datasets",
+  "visit_table": "https://roman-docs.stsci.edu/files/278176941/278176948/1/1796739031571/visits_M.csv",
+  "visit_table_sha256": "9cc6f4b139569d02e466cfaa6900e08e130fa6ecbda2ae22f3300f78fa84f1b7",
+  "program": 1018,
+  "detector": "WFI01",
+  "filter": "F146",
+  "article_execution": "CAR-166.1",
+  "visit_table_execution": "CAR-166",
+  "selection": "First eight chronological WFI_IMAGE visits on 2026-11-29/30 UTC using the CAR-166 and F146 labels. One public WFI01 Level 2 calibrated exposure per visit.",
+  "products": [
+    {
+      "id": "r0101802001001001001_0001_wfi01_f146_cal.asdf",
+      "sha256": "618569534362228cd3fdb92ff0af42914ff39265e42c1de8564683c5dbc43219",
+      "size_bytes": 207512478,
+      "url": "https://mast.stsci.edu/search/roman_wfi/api/v0.1/retrieve_product?product_name=r0101802001001001001_0001_wfi01_f146_cal.asdf",
+      "fileset": "r0101802001001001001_0001_wfi01_f146",
+      "visit_id": "0101802001001001001",
+      "start_utc": "2026-11-29T23:22:44.759000+00:00"
+    },
+    {
+      "id": "r0101802001001001002_0001_wfi01_f146_cal.asdf",
+      "sha256": "346cf4d15baefa8c7c12ad2f1c62a9421cb0393c0ca75437fe9b6b46e3568d63",
+      "size_bytes": 207306939,
+      "url": "https://mast.stsci.edu/search/roman_wfi/api/v0.1/retrieve_product?product_name=r0101802001001001002_0001_wfi01_f146_cal.asdf",
+      "fileset": "r0101802001001001002_0001_wfi01_f146",
+      "visit_id": "0101802001001001002",
+      "start_utc": "2026-11-29T23:24:38.435000+00:00"
+    },
+    {
+      "id": "r0101802001001001003_0001_wfi01_f146_cal.asdf",
+      "sha256": "8265adab0de80a612a6d432a521222f155990dfffae22e6ff53022be38fa7d9a",
+      "size_bytes": 207575677,
+      "url": "https://mast.stsci.edu/search/roman_wfi/api/v0.1/retrieve_product?product_name=r0101802001001001003_0001_wfi01_f146_cal.asdf",
+      "fileset": "r0101802001001001003_0001_wfi01_f146",
+      "visit_id": "0101802001001001003",
+      "start_utc": "2026-11-29T23:26:47.093000+00:00"
+    },
+    {
+      "id": "r0101802001001001004_0001_wfi01_f146_cal.asdf",
+      "sha256": "6ae4ecb13064983b96a44dc0c1177bb49acf684f1de28932b1946250a2fefb86",
+      "size_bytes": 207438871,
+      "url": "https://mast.stsci.edu/search/roman_wfi/api/v0.1/retrieve_product?product_name=r0101802001001001004_0001_wfi01_f146_cal.asdf",
+      "fileset": "r0101802001001001004_0001_wfi01_f146",
+      "visit_id": "0101802001001001004",
+      "start_utc": "2026-11-29T23:28:40.769000+00:00"
+    },
+    {
+      "id": "r0101802001001001006_0001_wfi01_f146_cal.asdf",
+      "sha256": "ae44ebcc2e94c66c05f934ba5b4b316961d04e72809774ac068b73d436153e68",
+      "size_bytes": 207444540,
+      "url": "https://mast.stsci.edu/search/roman_wfi/api/v0.1/retrieve_product?product_name=r0101802001001001006_0001_wfi01_f146_cal.asdf",
+      "fileset": "r0101802001001001006_0001_wfi01_f146",
+      "visit_id": "0101802001001001006",
+      "start_utc": "2026-11-29T23:32:31.632000+00:00"
+    },
+    {
+      "id": "r0101802001001001008_0001_wfi01_f146_cal.asdf",
+      "sha256": "cdce139f4d25401c3ab9805df0f8eb68bc7e266610c826a81073413d2d54117f",
+      "size_bytes": 207443082,
+      "url": "https://mast.stsci.edu/search/roman_wfi/api/v0.1/retrieve_product?product_name=r0101802001001001008_0001_wfi01_f146_cal.asdf",
+      "fileset": "r0101802001001001008_0001_wfi01_f146",
+      "visit_id": "0101802001001001008",
+      "start_utc": "2026-11-29T23:36:26.240000+00:00"
+    },
+    {
+      "id": "r0101802001001001009_0001_wfi01_f146_cal.asdf",
+      "sha256": "d648566f2d4ff34574d09ffb5eddeda21ebe346570d8d12e98583ea40c94c482",
+      "size_bytes": 207546377,
+      "url": "https://mast.stsci.edu/search/roman_wfi/api/v0.1/retrieve_product?product_name=r0101802001001001009_0001_wfi01_f146_cal.asdf",
+      "fileset": "r0101802001001001009_0001_wfi01_f146",
+      "visit_id": "0101802001001001009",
+      "start_utc": "2026-11-29T23:38:23.350000+00:00"
+    },
+    {
+      "id": "r0101802001001001010_0001_wfi01_f146_cal.asdf",
+      "sha256": "8bc6618ac544941df4e699088dcf6387fc141731b0b719184e9b9e45a13b565d",
+      "size_bytes": 207223107,
+      "url": "https://mast.stsci.edu/search/roman_wfi/api/v0.1/retrieve_product?product_name=r0101802001001001010_0001_wfi01_f146_cal.asdf",
+      "fileset": "r0101802001001001010_0001_wfi01_f146",
+      "visit_id": "0101802001001001010",
+      "start_utc": "2026-11-29T23:40:20.147000+00:00"
+    }
+  ]
+}
