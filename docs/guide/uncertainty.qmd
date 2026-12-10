@@ -381,6 +381,27 @@ python examples/transient-chain/repeat_catalogs.py out/items/*/catalog.parquet -
 
 It scores `<q>_err` with and without each term. Reusing a reference correlates measurements across exposures: a common noise contribution can cancel in their differences, although changing PSFs or weights changes how it projects into each measurement. A score below one can therefore coexist with appropriate errors for individual measurements. A bias that every exposure shares passes the test unseen. The [repeat test](https://github.com/NVIDIA/cuPhoton/blob/main/docs/uncertainty-quantification.md#repeat-test) explains its report.
 
+### Fitting a light curve with one reference
+
+When several epochs share a reference, each difference flux depends on the same noisy pixels.
+Let $w_i$ be the normalized PSF-fit weights for epoch $i$, mapped back to the native
+reference pixels by the transpose of the resampling operator. For independent native
+reference pixels with diagonal variance matrix $V_r$, their contribution to
+$\mathrm{Cov}(f_i,f_j)$ is $w_i^T V_r w_j$. If the light-curve fit also uses a
+measurement of the reference flux, its covariance with difference $i$ includes
+$-w_i^T V_r w_r$, since the reference was subtracted from that epoch.
+
+The [shared-reference example](https://github.com/NVIDIA/cuPhoton/blob/main/examples/xfit/shared_reference_covariance.py)
+computes the joint covariance of three signed difference fluxes and the reference flux.
+It also propagates the uncertainty of a position measured on an independent discovery
+image. If $J$ contains the flux derivatives with respect to that position and $S$ is
+its two-coordinate covariance, this adds $J S J^T$ to the joint covariance at first order.
+Run the example from the repository root.
+
+```bash
+python examples/xfit/shared_reference_covariance.py
+```
+
 ## Limits
 
 The error bars do not cover these cases:
