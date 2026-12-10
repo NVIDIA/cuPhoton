@@ -64,6 +64,22 @@ def test_empty_image_and_invalid_pixels_are_handled() -> None:
     )
 
 
+def test_detect_sources_preserves_catalog_orientation_convention() -> None:
+    image = np.zeros((11, 40))
+    steps = np.arange(5)
+    image[3 + steps, 2 + steps] = 1  # positive slope
+    image[7 - steps, 9 + steps] = 1  # negative slope
+    image[5, 16 + steps] = 1  # horizontal
+    image[3 + steps, 24] = 1  # vertical
+    image[5, 31 + steps] = 1
+    image[4, 35] = image[6, 31] = 1e-16  # barely negative slope
+
+    detections = detect_sources(image, threshold=1e-18, minarea=4)
+    ordered = detections[np.argsort(detections["x"])]
+    expected = np.deg2rad([45, 315, 0, 90, 360])
+    np.testing.assert_allclose(ordered["theta"], expected, rtol=0, atol=1e-14)
+
+
 def test_kron_apertures_preserve_matched_flux_ratio() -> None:
     baseline = subtract_background(
         gaussian_image(sources=((30.0, 28.0, 100.0),))

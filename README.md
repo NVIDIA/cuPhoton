@@ -193,9 +193,7 @@ upstream release has no Python 3.14 wheel.
 Select extras with `uv sync` from the checkout. The `io` and `gpu` profiles
 install GPU runtime dependencies; xDR's native FITS extension requires a
 separate [source build](docs/components/xdr.md#install). GPU execution needs
-a CUDA 13-compatible NVIDIA driver. On ARM64, Photutils currently builds
-from source; `photometry` and `gpu` therefore need a C compiler and Python
-development headers.
+a CUDA 13-compatible NVIDIA driver.
 
 Typical editable installs are:
 

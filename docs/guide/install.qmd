@@ -4,8 +4,6 @@ This guide uses cuPhoton from a source checkout. CPU workflows need no GPU. The 
 
 **You need:** CPython 3.12 to 3.14 on Linux, Git, and [uv](https://docs.astral.sh/uv/), the supported environment tool.
 
-On Linux ARM64, Photutils also needs a C compiler and Python development headers.
-
 ## Clone the repository
 
 ```bash

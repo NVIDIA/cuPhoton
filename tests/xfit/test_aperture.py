@@ -118,16 +118,17 @@ def test_subpixel_centers_match_photutils():
     for i, offset in enumerate(positions):
         xy = offset + [(shape[2] - 1) / 2, (shape[1] - 1) / 2]
         for j, radius in enumerate(radii):
-            aperture_sum, aperture_error = aperture.CircularAperture(
-                xy, radius
-            ).do_photometry(
+            table = aperture.aperture_photometry(
                 images[i],
+                aperture.CircularAperture(xy, radius),
                 error=np.sqrt(variance[i]),
                 mask=~good[i],
                 method="center",
             )
-            assert got.flux[i, j] == pytest.approx(aperture_sum[0])
-            assert got.flux_error[i, j] == pytest.approx(aperture_error[0])
+            assert got.flux[i, j] == pytest.approx(table["aperture_sum"][0])
+            assert got.flux_error[i, j] == pytest.approx(
+                table["aperture_sum_err"][0]
+            )
 
 
 def test_radius_cutoff_at_adjacent_float64_values():

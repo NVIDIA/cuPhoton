@@ -92,7 +92,8 @@ def detect_sources(
 
     The returned structured array has stable ``x``, ``y``, ``flux``, ``a``,
     ``b``, and ``theta`` fields. Coordinates are zero-based pixel centers,
-    axes are one-sigma ellipse sizes in pixels, and theta is in radians.
+    axes are one-sigma ellipse sizes in pixels, and theta is the
+    counterclockwise angle in radians modulo a full turn.
     """
 
     if not np.isfinite(threshold):
@@ -126,7 +127,10 @@ def detect_sources(
     orientation = catalog.orientation
     if hasattr(orientation, "to_value"):
         orientation = orientation.to_value("rad")
-    detections["theta"] = np.asarray(orientation, dtype=np.float64)
+    theta = np.asarray(orientation, dtype=np.float64)
+    # Preserve the catalog's nonnegative angles with Photutils 3.1, which
+    # reports negative tilts as signed angles. A tiny tilt can round to 2π.
+    detections["theta"] = np.where(theta < 0, theta + 2 * np.pi, theta)
     detections["peak"] = _plain_array(catalog.max_value)
     pixel_count = np.rint(_plain_array(catalog.segment_area)).astype(np.int64)
     detections["npix"] = pixel_count
