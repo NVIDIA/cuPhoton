@@ -21,9 +21,8 @@ development sources, use the checkout instructions below. Native FITS loading
 from a checkout requires an explicit [xDR source build](components/xdr.md#install).
 
 Select the `photometry` extra for source detection, background estimation,
-and aperture photometry. It uses Photutils, which currently requires a C
-compiler and Python development headers on ARM64. The broader `gpu` profile
-includes `io` and `photometry`.
+and aperture photometry. The broader `gpu` profile includes `io` and
+`photometry`.
 
 ## Clone and select a profile
 
@@ -160,8 +159,7 @@ Then install the matching cuPhoton wheel with `python -m pip install --no-deps`
 followed by the wheel's path. The requirements file contains dependencies;
 the wheel supplies cuPhoton and its native extensions. A source installation
 still needs the [native build prerequisites](components/xdr.md#install).
-The NVIDIA driver and site configuration remain host prerequisites. On ARM64,
-Photutils requires a source build and its compiler prerequisites described above.
+The NVIDIA driver and site configuration remain host prerequisites.
 
 After changing `pyproject.toml`, regenerate the lock with the uv version used
 by CI, then regenerate the requirements file:

@@ -478,9 +478,10 @@ paramiko==5.0.0 ; sys_platform == 'linux' \
     --hash=sha256:36763b5b95c2a0dcfdf1abc48e48156ee425b21efe2f0e787c2dd5a95c0e5e79 \
     --hash=sha256:b7044611c30140d9a75261653210e2002977b71a0497ff3ba0d98d7edbf62f7c
     # via dragonhpc
-photutils==3.0.0 ; sys_platform == 'linux' \
-    --hash=sha256:5e1ca2be9433e1e1f9f6d477e1e6c8029755caceefb4e349048955e3cb825529 \
-    --hash=sha256:6e0ccb7361144f8f220c8d852c01678661bc7ed5a1e1378b39c8bf78a479efc4
+photutils==3.1.1 ; sys_platform == 'linux' \
+    --hash=sha256:32ea59ea38ed910374f7d75a5498b90ef1c5e839c2804f44f25fa024587f0506 \
+    --hash=sha256:ea158c54e2d514e0ff0d075d4615817e63ca891a6afc1290be5f253f682444b9 \
+    --hash=sha256:f772814d8680fe240a9dd66e6c7d02e5c83256308d461d2cd9386b57eeb49115
     # via cuphoton
 pillow==13.0.0 ; sys_platform == 'linux' \
     --hash=sha256:08b826a9bf1265c76de04a42061d61ea6b109418b7826f28ff1ecdfaa26c5502 \

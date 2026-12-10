@@ -19,11 +19,8 @@ Each wheel contains `cuphoton.xdr._nvcomp_batch_ext`,
 4.7.0 shared library. CUDA, cuBLAS, cuSOLVER, cuFFT, cuFile, KvikIO, and nvCOMP
 remain in their upstream wheels, installed through `cuphoton[io]`.
 Native xFit and imaging use `cuda.pathfinder` to load their CUDA libraries.
-`cuphoton[gpu]` also includes photometry and PyTorch. Installing Photutils
-from PyPI currently requires a source build, C compiler, and Python
-development headers on ARM64;
-`cuphoton` and `cuphoton[io]` do not install it. Conda provides ARM64 Photutils
-binaries.
+`cuphoton[gpu]` also includes photometry and PyTorch. The locked Photutils
+release provides Linux wheels for x86-64 and ARM64 on PyPI.
 
 The native KvikIO ABI is restricted to the 26.6 release family. nvCOMP is
 restricted to 5.2. Updating either family requires rebuilding and qualifying
