@@ -576,6 +576,10 @@ pixels, as in a resampled difference image, also makes `flux_error` too small
 unless the variance accounts for it. The computation stays on the backend of
 `images`.
 
+The [dithered light-curve example](../../examples/dithered-lightcurve/README.md)
+uses a detector-dependent Photutils PSF and one shared position correction
+to measure a variable star across 64 exposures.
+
 ## Forced circular aperture photometry
 
 `forced_circular_aperture_photometry` measures each requested radius on a
