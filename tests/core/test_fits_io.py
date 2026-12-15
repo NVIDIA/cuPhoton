@@ -97,7 +97,7 @@ def test_merged_xdr_options_reject_incompatible_decoder(reverse):
         merge_xdr_options(*options)
 
 
-def _write(tmp_path, array, *, compression=None, **kwargs):
+def _write(tmp_path, array, *, compression=None, blank=None, **kwargs):
     path = tmp_path / "images.fits"
     hdu = (
         fits.ImageHDU(array, **kwargs)
@@ -106,6 +106,8 @@ def _write(tmp_path, array, *, compression=None, **kwargs):
             array, compression_type=compression, quantize_level=0, **kwargs
         )
     )
+    if blank is not None:
+        hdu.header["BLANK"] = blank
     fits.HDUList([fits.PrimaryHDU(), hdu]).writeto(path)
     return path
 
@@ -174,6 +176,107 @@ def test_blank_pixels_fall_back_before_gpu_probe(
     assert "BLANK" in result.fallback_reason
     with pytest.raises(ValueError, match="BLANK"):
         fits_io.read_fits_images(path, [1], reader="xdr")
+
+
+def _astropy_oracle(path, section):
+    # Decoding an image changes the HDU's state, so each read opens the file
+    # again.
+    with fits.open(path, memmap=False) as source:
+        full = np.array(source[1].data)
+    with fits.open(path, memmap=False) as source:
+        return full, np.array(source[1].section[section])
+
+
+@pytest.mark.parametrize("compression", [None, "GZIP_1", "RICE_1"])
+@pytest.mark.parametrize("dtype", ["u2", "u4", "u8"])
+def test_unsigned_image_with_blank_matches_astropy(
+    tmp_path, compression, dtype
+):
+    if compression == "RICE_1" and dtype == "u8":
+        pytest.skip("RICE_1 does not store 64-bit integers")
+    array = np.arange(35, dtype=dtype).reshape(5, 7)
+    bits = array.dtype.itemsize * 8
+    # BLANK holds the stored value: the unsigned pixel minus BZERO.
+    path = _write(
+        tmp_path,
+        array,
+        compression=compression,
+        blank=int(array[0, 3]) - (1 << (bits - 1)),
+    )
+    section = (slice(0, 3), slice(2, 6))
+    oracle, oracle_section = _astropy_oracle(path, section)
+
+    info = fits_io.inspect_fits_images(path)[0]
+    result = fits_io.read_fits_images(path, [1], reader="auto")
+    cutout = fits_io.read_fits_images(path, [1], section=section)
+
+    # Astropy releases differ on this layout: unsigned integers, or floats
+    # with NaN at the null. The inventory and both reads follow the release.
+    assert info.dtype == oracle.dtype.newbyteorder("=")
+    assert "BLANK" in info.xdr_unsupported_reason
+    assert result.reader == "astropy"
+    assert "BLANK" in result.fallback_reason
+    np.testing.assert_array_equal(result.arrays[0], oracle)
+    assert result.arrays[0].dtype == info.dtype
+    np.testing.assert_array_equal(cutout.arrays[0], oracle_section)
+    assert cutout.arrays[0].dtype == info.dtype
+    if oracle.dtype.kind == "f":
+        assert np.isnan(result.arrays[0][0, 3])
+        assert info.dtype == np.dtype("f4" if bits == 16 else "f8")
+
+
+@pytest.mark.filterwarnings("ignore::astropy.io.fits.verify.VerifyWarning")
+@pytest.mark.parametrize("dtype", ["u2", "i2"])
+def test_non_integer_blank_card_is_ignored_like_astropy(tmp_path, dtype):
+    array = np.arange(35, dtype=dtype).reshape(5, 7)
+    path = _write(tmp_path, array, blank=3.0)
+    oracle, _ = _astropy_oracle(path, (slice(0, 3), slice(2, 6)))
+
+    info = fits_io.inspect_fits_images(path)[0]
+    result = fits_io.read_fits_images(path, [1])
+
+    assert oracle.dtype.kind == array.dtype.kind
+    assert info.dtype == array.dtype
+    np.testing.assert_array_equal(result.arrays[0], array)
+
+
+@pytest.mark.parametrize("floats", [True, False])
+@pytest.mark.parametrize("dtype", ["u2", "u4", "u8"])
+def test_unsigned_blank_dtype_follows_astropy_release(
+    monkeypatch, floats, dtype
+):
+    monkeypatch.setattr(
+        fits_io, "_unsigned_blank_decodes_as_float", lambda: floats
+    )
+    bits = np.dtype(dtype).itemsize * 8
+    header = fits.Header(
+        {"BITPIX": bits, "BZERO": 1 << (bits - 1), "BLANK": 0}
+    )
+    expected = ("f4" if bits == 16 else "f8") if floats else dtype
+    assert fits_io._logical_dtype(header) == np.dtype(expected)
+    del header["BLANK"]
+    assert fits_io._logical_dtype(header) == np.dtype(dtype)
+
+
+def test_unsigned_blank_probe_matches_a_file_read(tmp_path):
+    array = np.arange(12, dtype="u2").reshape(3, 4)
+    path = _write(tmp_path, array, blank=-32768)
+    oracle, _ = _astropy_oracle(path, (slice(0, 1), slice(0, 1)))
+    assert fits_io._unsigned_blank_decodes_as_float() == (
+        oracle.dtype.kind == "f"
+    )
+
+
+def test_unsigned_blank_probe_ignores_global_uint_setting():
+    probe = fits_io._unsigned_blank_decodes_as_float
+    probe.cache_clear()
+    try:
+        with fits.conf.set_temp("enable_uint", False):
+            answer = probe()
+        probe.cache_clear()
+        assert answer == probe()
+    finally:
+        probe.cache_clear()
 
 
 def test_metadata_never_accesses_pixels_or_table_data(tmp_path, monkeypatch):

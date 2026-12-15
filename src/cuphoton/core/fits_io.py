@@ -13,8 +13,10 @@ the storage route is native GPUDirect Storage.
 
 from __future__ import annotations
 
+import io
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -74,18 +76,42 @@ class FitsReadResult:
         }
 
 
+@cache
+def _unsigned_blank_decodes_as_float() -> bool:
+    """Return whether Astropy decodes an unsigned image with BLANK as float.
+
+    For an image stored as unsigned integers through ``BZERO`` that also has
+    an integer ``BLANK`` card, Astropy through 7.2.3 and 8.0.2 returns the
+    unsigned integers and leaves the null value to the caller. Astropy 7.2.4
+    and 8.0.3 return floats with NaN at the nulls. One in-memory image shows
+    which behavior is installed. Delete this probe when the minimum
+    supported Astropy returns floats.
+    """
+    hdu = fits.ImageHDU(np.zeros((1, 1), dtype="u2"))
+    hdu.header["BLANK"] = -32768
+    with io.BytesIO() as buffer:
+        fits.HDUList([fits.PrimaryHDU(), hdu]).writeto(buffer)
+        buffer.seek(0)
+        # ``uint=True`` is the default the reads rely on. Passing it keeps
+        # the cached answer independent of ``fits.conf.enable_uint``.
+        with fits.open(buffer, memmap=False, uint=True) as source:
+            return source[1].data.dtype.kind == "f"
+
+
 def _logical_dtype(header: fits.Header) -> np.dtype:
     bitpix = int(header["BITPIX"])
     dtype = np.dtype(_BITPIX_DTYPES[bitpix])
     scale, zero = header.get("BSCALE", 1), header.get("BZERO", 0)
+    # Astropy ignores a BLANK card whose value is not an integer.
+    blank = isinstance(header.get("BLANK"), (int, np.integer))
     if scale == 1:
         if bitpix == 8 and zero == -128:
             return np.dtype("i1")
-        if bitpix in (16, 32, 64) and zero == 1 << (bitpix - 1):
+        unsigned = bitpix in (16, 32, 64) and zero == 1 << (bitpix - 1)
+        if unsigned and not (blank and _unsigned_blank_decodes_as_float()):
             return np.dtype(f"u{bitpix // 8}")
-    if bitpix > 0 and (
-        scale != 1 or zero != 0 or header.get("BLANK") is not None
-    ):
+        # An unsigned image that decodes as float takes the float type below.
+    if bitpix > 0 and (scale != 1 or zero != 0 or blank):
         return np.dtype("f8" if bitpix > 16 else "f4")
     return dtype
 
