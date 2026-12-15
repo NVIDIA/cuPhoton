@@ -114,10 +114,12 @@ A key that you leave out takes the adapter's default, not the shipped value. Rep
 | `path_key`, `mask_path_key`, `variance_path_key` | the key of a selections entry that holds the file path |
 | `image_hdu`, `mask_hdu`, `variance_hdu` | an HDU index, an `EXTNAME`, or null for the first 2D image. An HDU without a path key reads the image's own file. A plane with both null is absent |
 | `variance_kind` | `variance`, `inverse_variance` (a weight map) or `none` |
-| `on_target_grid` | `false` reprojects the reference through its WCS. `true` takes a reference already on the target grid |
+| `on_target_grid` | `false` reprojects the reference through its WCS. `true` uses a pre-aligned reference and skips star matching. Set `xfit.psf_sigma_px` for forced photometry in this case |
 | `pieces` | how the variances of overlapping reference pieces combine: `correlated` or `independent` |
 | `identity` | the entry keys that fill the catalog's `exposure_id`, `ccd_id` and `band` |
 | `mask_policy` | the mask bits that mark a bad pixel: `none`, `strict` (any nonzero bit), a survey preset, `{planes: [...]}` or `{bits: N}` |
+
+For forced photometry with a pre-aligned reference, supply a target variance plane and the target PSF's Gaussian sigma in pixels. For the sample target above, the width override is `--set xfit.psf_sigma_px=1.8`. If you leave the width null, `psf_flux` comes from the fitted flux on accepted one-lobe rows (`fit_model = "single"`) and is NaN elsewhere. The error budget then excludes `corr`, `kfit` and `kmatch`. Even with a configured width, `kmatch` needs matched stars and `mis` needs a misalignment model. Skipping refinement leaves both unavailable.
 
 ## Give each image a variance plane
 
@@ -353,7 +355,7 @@ Check these configuration keys for new data.
 |---|---|---|
 | `io.reader` | `auto` | `auto` decodes on the GPU with xDR when the file allows it, else with Astropy. `xdr` insists on the GPU decoder. `astropy` decodes on the host |
 | `align.star_finder` | `gpu` | `daofind` finds stars with Photutils on host copies |
-| `xfit.psf_sigma_px` | null | PSF width in pixels. Null measures it from the stars that the align step matched |
+| `xfit.psf_sigma_px` | null | Target PSF sigma in pixels. With null, the worker uses the width measured from matched stars. If there is no measurement, it skips forced photometry |
 | `stamps.stamp_size` | `51` in both files | odd cutout size, equal to the checkpoint's `image_size`. Candidates closer than half of it to the image edge are dropped |
 | `align.xcorr_window_px` | `512` | side of the central window of the alignment check. It must fit inside the target |
 | `align.star_fwhm_px`, `align.star_threshold_sigma`, `align.match_radius_px` | `4.0`, `20.0`, `8.0` | star finding and matching for the alignment refinement and the PSF measurement. Set them for your seeing, depth and astrometric accuracy |

@@ -85,8 +85,10 @@ The template has no variance plane, so its centroid noise is counted as excess.
 When at least one kept target star has a finite width, `ops.psf_width` computes the clipped
 median and its standard error, written under the same diagnostics key as `psf_width`. When
 `xfit.psf_sigma_px` is null that width is the one the uncertainty stage uses, and `summary.json`
-records it as `psf_sigma_px` with `psf_sigma_source: "stars"` (`"config"` when the configuration
-set it, `null` when neither was available and the `psf_flux` columns are NaN).
+records it as `psf_sigma_px` with `psf_sigma_source: "stars"` (`"config"` for a configured width,
+`null` when no width is available).
+Without a width, accepted one-lobe fits supply their signed flux and fit error. On all other
+rows, `psf_flux` and its errors are NaN.
 
 ## Prerequisites
 
@@ -271,6 +273,14 @@ survey:
       pieces: correlated        # how overlapping template pieces' variances combine: correlated | independent
     mask_policy: strict         # none | strict (any nonzero bit) | hsc-masklite | {planes: [BAD, SAT]} | {bits: 5}
 ```
+
+With `template.on_target_grid: true`, the worker skips refinement and has no matched stars
+from which to measure the target PSF. For forced photometry, supply a target variance plane
+and set `xfit.psf_sigma_px` to the independently measured Gaussian sigma in target pixels.
+If you leave the width null, `psf_flux` holds the signed fitted flux on accepted one-lobe rows
+(`fit_model = "single"`) and is NaN elsewhere. The error budget excludes `corr`, `kfit` and
+`kmatch` without a width. Setting the width still leaves `kmatch` and `mis` unavailable
+because refinement supplied neither matched stars nor a misalignment model.
 
 A plain image pair with no mask and no variance needs only `identity` and the two path keys;
 the defaults do the rest. Candidate ids are `cu-<exposure_id>-<ccd_id>-<index>`, and the
@@ -484,8 +494,8 @@ identifiable; neither the separation nor the individual lobe flux is measured in
 This is a limit on interpreting the dipole fit, not a switch of the forced-photometry position.
 The PSF is a circular Gaussian of width `xfit.psf_sigma_px`, or of
 the width measured from the refine stage's stars when that key is null (`summary.json` records
-which, see above); the width must come from a measurement independent of the candidate fits, and
-without one the `psf_flux` columns are NaN. `psf_flux_err` assumes the position and the PSF are fixed and
+which, see above). Forced photometry requires a width measured independently of the candidate fits.
+For forced photometry, `psf_flux_err` assumes the position and the PSF are fixed and
 correct. The position is the fit's, measured on the same stamp, so the uncertainty is conditional on
 it; a fitted dipole width used as the PSF would make it far too small.
 
