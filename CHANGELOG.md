@@ -41,6 +41,17 @@
 - Lock notebook and native Python build tools in dependency groups. The xDR
   source-build helper preserves installed runtime dependencies when rebuilding.
 
+### xRep
+
+- Apply `CPDIS` and `D2IMDIS` lookup-table distortions of input images in
+  the FITS workflows. xRep previously left a `D2IMDIS` table out of the
+  mapping without a warning, and a `CPDIS` table stopped the run.
+- Stop the run for a `--target-wcs` image with either table, with
+  `target WCS lookup-table distortions (CPDIS, D2IMDIS) are unsupported`.
+  xRep previously ignored a `D2IMDIS` table on the target.
+- Stop the run, naming the file and the missing extension, for an input
+  whose header declares a lookup table that the file does not hold.
+
 ### xFit solver errata
 
 - The default `v0.2` solver can require substantially more evaluations on

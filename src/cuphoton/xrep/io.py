@@ -14,17 +14,39 @@ import numpy as np
 from astropy.io import fits
 from astropy.wcs import WCS
 
-from cuphoton.core.fits_io import inspect_fits_image, read_fits_images
+from cuphoton.core.fits_io import (
+    FitsImageInfo,
+    inspect_fits_image,
+    read_fits_images,
+)
 
 from .geometry import BBox, Grid, bbox_wcs
 
 FITS_SUFFIXES = {".fits", ".fit", ".fts"}
 
 
+def _wcs_from_info(info: FitsImageInfo) -> WCS:
+    """Build an inspected image's WCS, with its lookup-table distortions.
+
+    ``CPDIS`` and ``D2IMDIS`` tables are stored in other HDUs of the file,
+    and Astropy reads them only from an open file. Given the header alone,
+    it raises for a ``CPDIS`` table and leaves out a ``D2IMDIS`` table.
+    """
+    with fits.open(info.path, memmap=False) as hdus:
+        try:
+            return WCS(info.header, fobj=hdus)
+        except KeyError as exc:
+            # A header can declare a table that the file does not hold.
+            raise ValueError(
+                f"cannot build the WCS of {info.path} HDU {info.hdu}: "
+                f"{exc.args[0]}"
+            ) from exc
+
+
 def inspect_fits_image_with_wcs(path: Path, *, hdu: int | None = None):
     """Return image geometry and WCS without reading pixels."""
     info = inspect_fits_image(path, hdu=hdu)
-    return info.shape, WCS(info.header), info.header, info.hdu
+    return info.shape, _wcs_from_info(info), info.header, info.hdu
 
 
 def load_fits_image_with_wcs(
@@ -47,7 +69,7 @@ def load_fits_image_with_wcs(
     )
     if read_metadata is not None:
         read_metadata.append(result.metadata())
-    return result.arrays[0], WCS(info.header), info.header, info.hdu
+    return result.arrays[0], _wcs_from_info(info), info.header, info.hdu
 
 
 def load_fits_mask(

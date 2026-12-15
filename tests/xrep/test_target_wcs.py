@@ -25,6 +25,10 @@ from cuphoton.xrep import (
 )
 from cuphoton.xrep.backends import get_backend
 from cuphoton.xrep.geometry import bbox_wcs
+from cuphoton.xrep.io import (
+    inspect_fits_image_with_wcs,
+    load_fits_image_with_wcs,
+)
 from cuphoton.xrep.workflows import run_reproject_stack
 
 
@@ -244,6 +248,131 @@ def test_target_rejects_lookup_table_distortion():
     )
     with pytest.raises(ValueError, match="lookup-table"):
         Grid.from_wcs(wcs)
+
+
+def _lookup_wcs(kind, axis, shape=(17, 21), shift=1.5):
+    """Return a north-up WCS whose lookup tables move one pixel axis."""
+    wcs = _wcs(shape)
+    span = (shape[1] - 1.0, shape[0] - 1.0)
+    for index in (1, 2):
+        values = np.full(
+            (2, 2), shift if index == axis else 0.0, dtype=np.float32
+        )
+        setattr(
+            wcs,
+            f"{kind}{index}",
+            DistortionLookupTable(values, (1, 1), (1, 1), span),
+        )
+    return wcs
+
+
+def _write_lookup_image(path, image, wcs):
+    # The tables are separate HDUs, so the header alone does not carry them.
+    hdus = wcs.to_fits(relax=True)
+    hdus[0].data = image
+    hdus.writeto(path)
+    return path
+
+
+LOOKUP_TABLES = [
+    pytest.param(kind, axis, id=f"{kind}{axis}")
+    for kind in ("cpdis", "det2im")
+    for axis in (1, 2)
+]
+
+
+@pytest.mark.parametrize(("kind", "axis"), LOOKUP_TABLES)
+def test_source_lookup_table_distortion_enters_the_mapping(
+    tmp_path, kind, axis
+):
+    image = np.arange(17 * 21, dtype=np.float64).reshape(17, 21)
+    source_wcs = _lookup_wcs(kind, axis)
+    target_wcs = _wcs()
+    source = _write_lookup_image(tmp_path / "source.fits", image, source_wcs)
+    target = _write_image(
+        tmp_path / "target.fits", np.zeros(image.shape), target_wcs
+    )
+
+    result = _run(tmp_path, source, target)
+    stack = np.load(result.run_dir / result.summary["saved"]["stack"])
+
+    def direct(wcs):
+        return reproject_array(
+            image,
+            ReprojectionSpec(
+                mapping=make_wcs_pair_transform(target_wcs, wcs),
+                output_bbox=BBox(0, 0, image.shape[1], image.shape[0]),
+                interpolation="bilinear",
+                mapping_grid_step=1,
+                area_scaling=False,
+            ),
+            backend="cpu",
+        ).image
+
+    np.testing.assert_allclose(
+        stack[0], direct(source_wcs), atol=1e-7, rtol=1e-8
+    )
+    # The image is a ramp of 1 per column and 21 per row, so the 1.5 pixel
+    # table changes every value by a known amount.
+    undistorted = direct(_wcs())
+    both = np.isfinite(stack[0]) & np.isfinite(undistorted)
+    assert both.any()
+    np.testing.assert_allclose(
+        np.abs(stack[0] - undistorted)[both],
+        1.5 if axis == 1 else 1.5 * 21,
+        rtol=0,
+        atol=1e-6,
+    )
+
+
+@pytest.mark.parametrize(("kind", "axis"), LOOKUP_TABLES)
+def test_fits_loaders_read_lookup_table_distortion(tmp_path, kind, axis):
+    image = np.arange(17 * 21, dtype=np.float64).reshape(17, 21)
+    wcs = _lookup_wcs(kind, axis)
+    path = _write_lookup_image(tmp_path / "lookup.fits", image, wcs)
+    keyword = f"{'CPDIS' if kind == 'cpdis' else 'D2IMDIS'}{axis}"
+
+    shape, inspected, header, hdu = inspect_fits_image_with_wcs(path)
+    loaded_image, loaded, _, _ = load_fits_image_with_wcs(path)
+
+    assert shape == image.shape and hdu == 0
+    np.testing.assert_array_equal(loaded_image, image)
+    assert header[keyword] == "LOOKUP"
+    pixels = np.array([[2.0, 3.0], [8.0, 6.0]])
+    for candidate in (inspected, loaded):
+        np.testing.assert_array_equal(
+            getattr(candidate, f"{kind}{axis}").data, 1.5
+        )
+        np.testing.assert_allclose(
+            candidate.all_pix2world(pixels, 0),
+            wcs.all_pix2world(pixels, 0),
+            rtol=0,
+            atol=1e-12,
+        )
+
+
+@pytest.mark.parametrize(("kind", "axis"), LOOKUP_TABLES)
+def test_target_file_with_lookup_table_is_rejected(tmp_path, kind, axis):
+    image = np.ones((17, 21), dtype=np.float64)
+    source = _write_image(tmp_path / "source.fits", image, _wcs())
+    target = _write_lookup_image(
+        tmp_path / "target.fits", image, _lookup_wcs(kind, axis)
+    )
+    with pytest.raises(ValueError, match="lookup-table.*CPDIS, D2IMDIS"):
+        _run(tmp_path, source, target)
+
+
+@pytest.mark.parametrize(("kind", "axis"), LOOKUP_TABLES)
+def test_declared_lookup_table_missing_from_the_file(tmp_path, kind, axis):
+    image = np.ones((17, 21), dtype=np.float64)
+    header = _lookup_wcs(kind, axis).to_fits(relax=True)[0].header
+    # A copied header keeps the keywords, and the table HDU is left behind.
+    source = tmp_path / "source.fits"
+    fits.PrimaryHDU(image, header=header).writeto(source)
+    target = _write_image(tmp_path / "target.fits", image, _wcs())
+    extension = "WCSDVARR" if kind == "cpdis" else "D2IMARR"
+    with pytest.raises(ValueError, match=f"source.fits HDU 0.*{extension}"):
+        _run(tmp_path, source, target)
 
 
 def test_target_sip_with_coarse_grid_warns(tmp_path):

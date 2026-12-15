@@ -62,7 +62,8 @@ class Grid:
             for item in (wcs.cpdis1, wcs.cpdis2, wcs.det2im1, wcs.det2im2)
         ):
             raise ValueError(
-                "target WCS lookup-table distortions are unsupported"
+                "target WCS lookup-table distortions (CPDIS, D2IMDIS) are "
+                "unsupported: the output header cannot represent them"
             )
         to_degrees = np.asarray(
             [u.Unit(unit).to(u.deg) for unit in wcs.wcs.cunit]
