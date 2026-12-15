@@ -301,6 +301,8 @@ read them when the reference has a variance plane.
 
 Every item writes the same columns with the same dtypes, whether it found zero candidates or a
 thousand and whether a checkpoint was given, so per-item catalogs merge without type promotion.
+In the Parquet files a text column (`object` below) has type `string`, also when it has no rows
+or only missing values.
 
 | column | dtype | stage | meaning |
 |---|---|---|---|
@@ -324,7 +326,7 @@ thousand and whether a checkpoint was given, so per-item catalogs merge without 
 | `uq_valid` | bool | uq | every `<q>_err` of the row is defined; false where fewer than half of a quantity's window pixels are usable or its correlation factor is undefined (that quantity's `<q>_err` is NaN, the others stay defined, the term columns keep their values) |
 | `uq_window_masked` | bool | uq | a valid quantity's window holds a masked pixel: its weighted sums and correlation factor were taken over the usable pixels (next section) |
 | `uq_corr_measured` | bool | uq | the `corr` term of at least one quantity of the row uses the exposure's correlation factor measured at empty positions instead of the quantity's closed form (`uq.correlation` in `summary.json`, next section) |
-| `sky_err_arcsec`, `sky_err_source` | float64, object | uq | the external astrometric uncertainty per axis and its provenance, copied from `uq.sky_astrometry_arcsec` and `uq.sky_astrometry_source` (NaN and None when null); never added to the pixel-frame error bars |
+| `sky_err_arcsec`, `sky_err_source` | float64, object | uq | the external astrometric uncertainty per axis and its provenance, copied from `uq.sky_astrometry_arcsec` and `uq.sky_astrometry_source` (NaN and missing when null); never added to the pixel-frame error bars |
 | `source_x`, `source_y` and `*_err_fit`, `*_err` | float64 | uq | the measured lobe whichever its sign, in pixels relative to (`x`, `y`), filled from `positive_*` after the budget, including brightening rows without an applied refit. On `fit_model = "single"` rows these describe the measured lobe of either sign. A fading row with no applied one-lobe result (refit disabled, no variance plane, or invalid fit) takes the dipole's negative lobe, `2 center - positive`, with NaN error bars because the budget was built for the positive lobe only. Use these to score or quote a source position without reading `fit_model` |
 | `logit`, `probability` | float32 | xscan | classifier output (NaN without a checkpoint) |
 | `decision` | bool | xscan | `probability >= classify.decision_threshold` (false without a checkpoint) |

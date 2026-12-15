@@ -11,6 +11,16 @@
 - Measure circular aperture fluxes and errors for batches of NumPy or
   CuPy stamps at multiple radii with `xfit.forced_circular_aperture_photometry`.
 
+### Transient chain example
+
+- Write every catalog with Parquet column types that do not depend on its
+  rows. An item with no candidates previously wrote its text columns with
+  type `null`. `pyarrow.concat_tables` rejected such a catalog next to a
+  non-empty one. Text columns are now `string` in the per-item and merged
+  catalogs, and the merged catalog keeps the types of the items. A missing
+  `sky_err_source` now reads back as a missing string. All other values
+  are unchanged.
+
 ### xLens
 
 - Add NOOA as an opt-in `xlens-nooa` extra for iterative evidence queries

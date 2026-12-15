@@ -151,32 +151,36 @@ def finalize_round(
     round_dir: Path, records: Sequence[Mapping[str, Any]]
 ) -> Mapping[str, Any]:
     """Coordinator side: concatenate the per-item catalogs of a round into one
-    parquet.
+    parquet, keeping the column types the items wrote.
     """
-    import pandas as pd
+    import pyarrow as pa
+    import pyarrow.parquet as pq
 
-    frames, stage = [], {}
+    tables, stage = [], {}
     for rec in records:
         if rec.get("status") != "success":
             continue
         cat = Path(round_dir) / rec["run_dir"] / "catalog.parquet"
         if cat.exists():
-            frames.append(pd.read_parquet(cat))
+            tables.append(pq.read_table(cat))
         for k, v in (rec.get("timings_sec") or {}).items():
             stage.setdefault(k, []).append(float(v))
     out = Path(round_dir) / "catalog.parquet"
     n = 0
-    if frames:
-        df = pd.concat(frames, ignore_index=True)
-        df.to_parquet(out, index=False)
-        n = int(len(df))
+    if tables:
+        # Items share the contract columns. An identity extra can differ
+        # between selections: a missing one is filled with nulls, and an
+        # integer next to a float becomes a float.
+        merged = pa.concat_tables(tables, promote_options="permissive")
+        pq.write_table(merged, out)
+        n = int(merged.num_rows)
     failed = [
         rec["item_id"] for rec in records if rec.get("status") != "success"
     ]
     return {
-        "catalog": str(out) if frames else None,
+        "catalog": str(out) if tables else None,
         "candidates": n,
-        "items": len(frames),
+        "items": len(tables),
         "failed": failed,
         "stage_seconds_median": {
             k: float(statistics.median(v)) for k, v in stage.items()
