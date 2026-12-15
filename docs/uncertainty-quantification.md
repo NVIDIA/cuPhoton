@@ -513,17 +513,45 @@ detections, refer to
 ### Reference catalog
 
 `compare_catalogs.py` matches the chain's candidates to a reference catalog
-within 1.5 pixels and reports the differences.
+by pixel position. The default match radius is 1.5 pixels.
 
 ```bash
 python examples/transient-chain/compare_catalogs.py --ours out/catalog.parquet \
     --reference reference.csv --out report.json
 ```
 
-The report gives position and parameter differences, not normalized
-residuals. To test the error bars against a reference that carries its own
-errors, divide each difference by the quadrature sum of both catalogs'
-errors.
+Each detector-exposure in either catalog gets one report entry with the row
+counts, the match count and a matched fraction for each nonempty side.
+When both sides have rows, the entry also counts matches with identical
+pixel positions and includes the following summaries where the columns allow.
+
+- For each of `peak_abs_sigma` and `pixel_count` present in both catalogs,
+  the report gives the largest relative difference over all matches.
+- If the chain has a `converged` column and the reference has all eight
+  dipole-fit parameters, the report counts converged matches and gives the
+  largest relative difference for each fit parameter common to both catalogs,
+  and for `chi_square` if both have it. The chain's fit must have converged,
+  as must the reference fit when it has a convergence flag.
+- If the chain has `probability` and the reference has `score_mean`, the
+  report gives the median absolute difference between those scores.
+
+The report omits summaries whose input columns are missing. An included
+difference is `null` if there are no matches to summarize. For fit
+differences, this also happens when none of the matches converged. The
+report contains no individual residuals, flux measurements or error bars.
+
+To test the error bars, match rows in the original catalogs by detector-exposure
+and pixel position using the same radius. For each pair, subtract the reference
+measurement from the chain measurement of the same quantity. For a fitted
+position, first put both measurements in the same pixel frame. In a chain
+catalog, for example, the fitted source x position is the candidate pixel
+`x` plus its fitted offset `source_x`.
+
+Divide each signed difference by the quadrature sum of the two reported
+standard errors. If the measurement errors are independent and the error
+bars are correct, these ratios should have a standard deviation near one.
+Using the same exposure or template can correlate the errors. Positive
+covariance narrows the ratios and negative covariance widens them.
 
 ### Coverage on injected sources
 
