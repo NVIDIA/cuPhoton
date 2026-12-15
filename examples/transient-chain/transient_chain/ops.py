@@ -18,6 +18,8 @@ from typing import Any
 
 import numpy as np
 
+from .config import MIN_XCORR_WINDOW_PX
+
 
 def array_module(a):
     try:
@@ -85,6 +87,27 @@ def xcorr_offset(a, b) -> tuple[float, float]:
         else 0.0
     )
     return float(ix - cx + dx), float(iy - cy + dy)
+
+
+def central_window(shape: tuple[int, int], size: int) -> tuple[slice, slice]:
+    """Slices of the centered ``size`` by ``size`` window of an image of
+    ``shape`` (rows, columns). Raises ``ValueError`` when the window does not
+    fit, because a negative start would wrap to an off-center strip.
+    """
+    ny, nx = shape
+    short_side = min(ny, nx)
+    if short_side < MIN_XCORR_WINDOW_PX:
+        raise ValueError(
+            f"The {ny} x {nx} target image is too small for alignment; "
+            f"each side must be at least {MIN_XCORR_WINDOW_PX} pixels"
+        )
+    if size > short_side:
+        raise ValueError(
+            f"align.xcorr_window_px {size} does not fit inside the "
+            f"{ny} x {nx} target image; set it to at most {short_side}"
+        )
+    y0, x0 = ny // 2 - size // 2, nx // 2 - size // 2
+    return slice(y0, y0 + size), slice(x0, x0 + size)
 
 
 @dataclass(frozen=True)

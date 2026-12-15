@@ -31,6 +31,7 @@ INFERENCE_POLICIES = ("strict", "checkpoint")
 STAR_FINDERS = ("gpu", "daofind")
 # fewer empty positions than this and the correlation factor is not measured
 MIN_MEASURE_POSITIONS = 20
+MIN_XCORR_WINDOW_PX = 16
 
 _REQUIRED = object()
 
@@ -163,7 +164,7 @@ SCHEMA: dict[str, dict[str, tuple[Any, Any]]] = {
         "centroid_iterations": (4, _int(1)),
         "match_radius_px": (_REQUIRED, _num(0.1)),
         "verify_radius_px": (_REQUIRED, _num(0.1)),
-        "xcorr_window_px": (512, _int(16)),
+        "xcorr_window_px": (512, _int(MIN_XCORR_WINDOW_PX)),
     },
     "subtract": {
         "kernel_height": (_REQUIRED, _odd_int),
