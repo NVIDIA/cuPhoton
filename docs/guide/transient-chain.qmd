@@ -365,7 +365,7 @@ Check these configuration keys for new data.
 
 | Message | Cause and fix |
 |---|---|
-| `ModuleNotFoundError: No module named 'cupy'` | The host has no GPU stack. Install the `gpu` extra on a GPU host |
+| `ModuleNotFoundError: No module named 'torch'` or `ModuleNotFoundError: No module named 'cupy'` | The worker needs both PyTorch and CuPy. Install the `gpu` extra on a GPU host |
 | `config block 'uq' has unknown keys ['enable']` | A misspelled key, in the file or in `--set`. The message lists the valid keys |
 | `selection 0 (S1-v1): 1 input file(s) not found` | The chain checks every path before it starts. The message names the first missing file |
 | `selection 0 lacks keys [...]` | The entry misses a key that the adapter needs. The message lists every key the adapter needs |
