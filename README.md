@@ -28,10 +28,10 @@ the data flow and the adapters needed between stages.
 
 ## Start here
 
-These instructions follow the development branch. For a published version,
-select a tag from [Releases](https://github.com/NVIDIA/cuPhoton/releases)
-and follow its installation notes. See the [changelog](CHANGELOG.md) for
-release history and migration details.
+These quickstarts follow the development branch. To use a published version,
+see [Install a release](docs/getting-started.md#install-a-release) and the
+[release notes](https://github.com/NVIDIA/cuPhoton/releases). See the
+[changelog](CHANGELOG.md) for release history and migration details.
 
 [uv](https://docs.astral.sh/uv/) manages the supported development
 environments and lock file. On a Linux system with a CUDA 13-capable driver:
@@ -76,9 +76,9 @@ instructions and require a CUDA 13-capable NVIDIA GPU and xDR's native extension
 xDataReader (`cuphoton.xdr`) reads selected images from local FITS files,
 decodes supported compression, and applies byte-order and scaling rules to
 produce CuPy arrays. Use it to feed a GPU workflow while retaining the headers
-and scientific metadata in your application. Select the `io` extra for GPU
-runtime dependencies and [build the native FITS extension](docs/components/xdr.md#install)
-from the checkout.
+and scientific metadata in your application. The PyPI wheels include xDR's
+native FITS extension. Install the `io` or `gpu` extra for its runtime
+dependencies. For a source checkout, [build the extension](docs/components/xdr.md#install).
 Whether reads use native GPUDirect Storage depends on the storage and driver
 configuration.
 
@@ -190,12 +190,14 @@ upstream release has no Python 3.14 wheel.
 | `dragon` | DragonHPC runtime on Python 3.12 or 3.13 |
 | `viz` | Bokeh reviews and Pillow image outputs |
 
-Select extras with `uv sync` from the checkout. The `io` and `gpu` profiles
-install GPU runtime dependencies; xDR's native FITS extension requires a
-separate [source build](docs/components/xdr.md#install). GPU execution needs
-a CUDA 13-compatible NVIDIA driver. On ARM64, Photutils currently builds
-from source; `photometry` and `gpu` therefore need a C compiler and Python
+To use xDR from a release wheel, run `python -m pip install 'cuphoton[io]'`.
+Choose `cuphoton[gpu]` if you also need photometry and PyTorch. GPU execution
+needs a CUDA 13-compatible NVIDIA driver. On ARM64, Photutils currently
+builds from source, so `photometry` and `gpu` need a C compiler and Python
 development headers.
+
+From a checkout, select extras with `uv sync` and follow the
+[source build instructions](docs/components/xdr.md#install) if you need xDR.
 
 Typical editable installs are:
 

@@ -1,10 +1,20 @@
 # Install cuPhoton {#sec-install}
 
-This guide uses cuPhoton from a source checkout. CPU workflows need no GPU. The GPU profile targets CUDA 13 and an NVIDIA driver that supports it. The repository's [getting-started guide](https://github.com/NVIDIA/cuPhoton/blob/main/docs/getting-started.md) has the full list of profiles and platform notes.
+The examples in this guide use a source checkout. CPU workflows need no GPU. The GPU profile targets CUDA 13 and an NVIDIA driver that supports it. The repository's [getting-started guide](https://github.com/NVIDIA/cuPhoton/blob/main/docs/getting-started.md) has the full list of profiles and platform notes.
 
-**You need:** CPython 3.12 to 3.14 on Linux, Git, and [uv](https://docs.astral.sh/uv/), the supported environment tool.
+**You need:** CPython 3.12 to 3.14 on Linux. To run the examples from a checkout, install Git and [uv](https://docs.astral.sh/uv/).
 
 On Linux ARM64, Photutils also needs a C compiler and Python development headers.
+
+## Install a release wheel for xDR
+
+The PyPI release wheels include xDR's compiled FITS reader. Install its runtime dependencies with the `io` extra in your Python environment.
+
+```bash
+python -m pip install 'cuphoton[io]'
+```
+
+Choose `cuphoton[gpu]` if you also need photometry and PyTorch.
 
 ## Clone the repository
 
@@ -46,7 +56,7 @@ List every extra and dependency group you want in one `uv sync` call. A later ca
 
 To install into an existing environment with pip instead, run `python -m pip install -e '.[ximage,catalog]' matplotlib` from the checkout. This resolves dependencies independently of `uv.lock` and does not select the docs group's CPU-only PyTorch index. The supported platform and lock file are Linux; this guide does not validate a macOS installation.
 
-The native GPU FITS reader (xDR) needs a separate source build even with the `gpu` profile. Refer to the [xDR install notes](https://github.com/NVIDIA/cuPhoton/blob/main/docs/components/xdr.md#install). Without it, cuPhoton reads FITS files with Astropy.
+When you install from a checkout with `uv sync` or `pip install -e`, the `io` and `gpu` extras supply xDR's runtime dependencies. To use xDR from that checkout, [build the FITS extension](https://github.com/NVIDIA/cuPhoton/blob/main/docs/components/xdr.md#install). Astropy reads FITS files on the CPU without this build step.
 
 The `native` backends of xRep, xPois and xFit (@sec-concepts), and xDR's `native` pixel restoration (@sec-read-fits), need CUDA runtime dependencies and compiled extensions. Setting `CUPHOTON_XFIT_BUILD_EXT=1` during a source build enables xFit and, by default, the shared imaging extension; `CUPHOTON_IMAGING_BUILD_EXT=1` can build the imaging extension independently. The combined build needs Linux, a CUDA 13 toolkit with cuBLAS, cuSOLVER and cuFFT, a C++17 compiler, and matching CCCL headers. Refer to the [native xFit build notes](https://github.com/NVIDIA/cuPhoton/blob/main/docs/components/xfit.md#optional-native-cuda-backend). Building these extensions does not build xDR's separate FITS reader.
 

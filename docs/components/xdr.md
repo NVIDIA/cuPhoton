@@ -255,10 +255,9 @@ reader by default.
 
 ## Install
 
-For development, start with a
-[source checkout](../getting-started.md#clone-and-select-a-profile) and build
-the native extension as shown below. The `io` extra installs CuPy, KvikIO,
-cuFile, and nvCOMP; `gpu` also includes these dependencies.
+The PyPI release wheels include the native xDR extension. Install a wheel
+with `python -m pip install 'cuphoton[io]'` to get CuPy, KvikIO, cuFile,
+and nvCOMP. The `gpu` extra also includes these dependencies.
 The base package remains importable without GPU dependencies.
 Only CUDA 13 dependency variants are supported. A compatible NVIDIA driver
 is required for GPU execution.
@@ -267,7 +266,8 @@ GPUDirect Storage also needs a supported host driver, filesystem, and storage
 configuration. KvikIO compatibility mode supports ordinary local file I/O.
 Use `KVIKIO_COMPAT_MODE=ON` to select compatibility mode explicitly.
 
-From the checkout:
+For development, run these commands from a
+[source checkout](../getting-started.md#clone-and-select-a-profile) to build the extension.
 
 ```bash
 uv sync --locked --extra dev --extra io
