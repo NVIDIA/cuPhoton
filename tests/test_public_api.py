@@ -281,39 +281,33 @@ def test_xpois_device_api_is_additive_and_legacy_signature_is_stable() -> (
     }
 
     assert expected <= set(xpois.__all__)
-    assert list(
-        inspect.signature(xpois.solve_constant_kernel).parameters
-    ) == [
-        "reference",
-        "target",
-        "components",
-        "kernel_shape",
-        "variance",
-        "fit_mask",
-        "background_degree",
-        "flux_conserve",
-        "flux_reference_index",
-        "backend",
-    ]
-    assert list(
-        inspect.signature(xpois.solve_constant_kernel_device).parameters
-    ) == [
-        "reference",
-        "target",
-        "components",
-        "kernel_shape",
-        "variance",
-        "fit_mask",
-        "background_degree",
-        "flux_conserve",
-        "flux_reference_index",
-        "backend",
-    ]
-    backend = inspect.signature(
-        xpois.solve_constant_kernel_device
-    ).parameters["backend"]
-    assert backend.kind is inspect.Parameter.KEYWORD_ONLY
-    assert backend.default == "cupy"
+    for solve, backend in (
+        (xpois.solve_constant_kernel, "auto"),
+        (xpois.solve_constant_kernel_device, "cupy"),
+    ):
+        parameters = inspect.signature(solve).parameters
+        positional = ["reference", "target", "components"]
+        defaults = {
+            "kernel_shape": (15, 15),
+            "variance": None,
+            "fit_mask": None,
+            "background_degree": 0,
+            "flux_conserve": False,
+            "flux_reference_index": 0,
+            "backend": backend,
+            "projection": "dense",
+            "tile_width": 128,
+        }
+        assert list(parameters) == [*positional, *defaults]
+        for name in positional:
+            assert (
+                parameters[name].kind
+                is inspect.Parameter.POSITIONAL_OR_KEYWORD
+            )
+            assert parameters[name].default is inspect.Parameter.empty
+        for name, default in defaults.items():
+            assert parameters[name].kind is inspect.Parameter.KEYWORD_ONLY
+            assert parameters[name].default == default
 
 
 def test_xrep_additions_do_not_expand_existing_dataclasses() -> None:

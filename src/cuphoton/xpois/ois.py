@@ -33,6 +33,13 @@ from numpy.lib.stride_tricks import sliding_window_view
 
 from cuphoton.core.arrays import array_module, ndimage_module, to_host
 
+from ._reference import (
+    PreparedConstantKernelReference,
+)
+from ._reference import (
+    prepare_constant_kernel_reference as prepare_constant_kernel_reference,
+)
+
 EXPLICIT_BACKENDS = ("cpu", "cupy", "cutile", "native")
 AUTO_BACKEND_PREFERENCE = ("cupy", "cpu")
 SUPPORTED_BACKENDS = ("auto", *EXPLICIT_BACKENDS)
@@ -894,7 +901,7 @@ def build_gaussian_polynomial_basis(
 
 
 def solve_constant_kernel(
-    reference: np.ndarray,
+    reference: np.ndarray | PreparedConstantKernelReference,
     target: np.ndarray,
     components: Sequence[GaussianBasisComponent],
     *,
@@ -905,6 +912,8 @@ def solve_constant_kernel(
     flux_conserve: bool = False,
     flux_reference_index: int = 0,
     backend: str = "auto",
+    projection: Literal["dense", "separable"] = "dense",
+    tile_width: int = 128,
 ) -> ConstantKernelFitResult:
     """Fit a constant convolution kernel from ``reference`` to ``target``.
 
@@ -929,6 +938,12 @@ def solve_constant_kernel(
     backend
         Normal-equation backend. ``auto`` tries CuPy, then CPU. ``cutile``
         is explicit-only.
+    projection
+        The native backend accepts ``"separable"`` to compute all basis
+        projections with FP64 line filters. A prepared reference reuses its
+        stored projections.
+    tile_width
+        CUDA block width for the separable projection.
 
     Returns
     -------
@@ -946,6 +961,11 @@ def solve_constant_kernel(
     """
 
     backend = _normalize_backend(backend)
+    if backend != "native" and (
+        projection != "dense"
+        or isinstance(reference, PreparedConstantKernelReference)
+    ):
+        raise ValueError("separable projection requires backend='native'")
     if backend == "native":
         device = solve_constant_kernel_device(
             reference,
@@ -958,6 +978,8 @@ def solve_constant_kernel(
             flux_conserve=flux_conserve,
             flux_reference_index=flux_reference_index,
             backend="native",
+            projection=projection,
+            tile_width=tile_width,
         )
         arrays = {
             name: to_host(getattr(device, name))
@@ -1116,6 +1138,8 @@ def solve_constant_kernel_device(
     flux_conserve: bool = False,
     flux_reference_index: int = 0,
     backend: Literal["cupy", "native"] = "cupy",
+    projection: Literal["dense", "separable"] = "dense",
+    tile_width: int = 128,
 ) -> DeviceConstantKernelFitResult:
     """Fit a constant kernel while keeping array results on the GPU.
 
@@ -1143,7 +1167,13 @@ def solve_constant_kernel_device(
             background_degree=background_degree,
             flux_conserve=flux_conserve,
             flux_reference_index=flux_reference_index,
+            projection=projection,
+            tile_width=tile_width,
         )
+    if projection != "dense" or isinstance(
+        reference, PreparedConstantKernelReference
+    ):
+        raise ValueError("separable projection requires backend='native'")
     if backend != "cupy":
         raise ValueError("device backend must be 'cupy' or 'native'")
 

@@ -283,6 +283,8 @@ PyObject* prepare_mapping(PyObject*, PyObject*);
 PyObject* reproject(PyObject*, PyObject*);
 PyObject* mapping_edge_score(PyObject*, PyObject*);
 PyObject* sample_mapping(PyObject*, PyObject*);
+PyObject* project_dense_reference(PyObject*, PyObject*);
+PyObject* project_constant_reference(PyObject*, PyObject*);
 PyObject* solve_constant_kernel(PyObject*, PyObject*);
 PyObject* accumulate_spatial_qr(PyObject*, PyObject*);
 PyObject* evaluate_spatial_kernel(PyObject*, PyObject*);
