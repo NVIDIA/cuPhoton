@@ -160,6 +160,25 @@ def _data_shape_from_header(header) -> tuple[int, ...]:
     return tuple(int(header[f"ZNAXIS{i}"]) for i in range(naxis, 0, -1))
 
 
+_INT32_MAX = 2**31 - 1
+_INT64_MAX = 2**63 - 1
+
+
+def _checked_tile_i32(value: int, name: str) -> int:
+    if value < 0 or value > _INT32_MAX:
+        raise ValueError(f"FITS tile {name} exceeds supported int32 range")
+    return value
+
+
+def _checked_tile_bytes(height: int, width: int, itemsize: int) -> int:
+    if height <= 0 or width <= 0 or itemsize <= 0:
+        raise ValueError("FITS tile dimensions and itemsize must be positive")
+    nbytes = height * width * itemsize
+    if nbytes > _INT64_MAX:
+        raise ValueError("FITS tile byte size exceeds int64")
+    return nbytes
+
+
 def _validate_comp_geometry(
     data_shape: tuple[int, ...], tile_shape: tuple[int, ...]
 ) -> None:
@@ -253,6 +272,7 @@ class GpuCompImageReader:
         if len(self.data_shape) != 2:
             raise NotImplementedError("only 2D images supported")
 
+        _validate_comp_geometry(self.data_shape, self.tile_shape)
         H, W = self.data_shape
         th, tw = self.tile_shape
 
@@ -280,6 +300,10 @@ class GpuCompImageReader:
 
         out_h = roi_r1 - roi_r0
         out_w = roi_c1 - roi_c0
+        if out_h > _INT32_MAX or out_w > _INT32_MAX:
+            raise ValueError(
+                "FITS output dimensions exceed supported int32 range"
+            )
 
         n_cols_in_grid = (W + tw - 1) // tw
 
@@ -305,16 +329,30 @@ class GpuCompImageReader:
                 if inter_r0 >= inter_r1 or inter_c0 >= inter_c1:
                     continue
                 row_i = (tr0 // th) * n_cols_in_grid + (tc0 // tw)
+                tile_nbytes = _checked_tile_bytes(
+                    t_h_full, t_w_full, self.itemsize
+                )
+                r_origin = _checked_tile_i32(inter_r0 - roi_r0, "origin row")
+                c_origin = _checked_tile_i32(
+                    inter_c0 - roi_c0, "origin column"
+                )
+                tile_h = _checked_tile_i32(inter_r1 - inter_r0, "height")
+                tile_w = _checked_tile_i32(inter_c1 - inter_c0, "width")
+                s_row = _checked_tile_i32(inter_r0 - tr0, "source row offset")
+                s_col = _checked_tile_i32(
+                    inter_c0 - tc0, "source column offset"
+                )
+                _checked_tile_i32(t_w_full, "full width")
                 idx.append(row_i)
                 # Origin in OUTPUT buffer space.
-                orig_r.append(inter_r0 - roi_r0)
-                orig_c.append(inter_c0 - roi_c0)
-                heights.append(inter_r1 - inter_r0)
-                widths.append(inter_c1 - inter_c0)
-                out_bytes.append(t_h_full * t_w_full * self.itemsize)
+                orig_r.append(r_origin)
+                orig_c.append(c_origin)
+                heights.append(tile_h)
+                widths.append(tile_w)
+                out_bytes.append(tile_nbytes)
                 # Offset inside decompressed tile for partial-tile copies.
-                src_off_r.append(inter_r0 - tr0)
-                src_off_c.append(inter_c0 - tc0)
+                src_off_r.append(s_row)
+                src_off_c.append(s_col)
                 # Also need the full tile width for scatter indexing.
         return (
             np.asarray(idx, dtype=np.int64),
@@ -363,7 +401,7 @@ class GpuCompImageReader:
         tile_full_w = np.empty(tile_idx.size, dtype=np.int32)
         for k, row_i in enumerate(tile_idx):
             tc0 = (int(row_i) % n_cols_in_grid) * tw
-            tile_full_w[k] = min(tw, W - tc0)
+            tile_full_w[k] = _checked_tile_i32(min(tw, W - tc0), "full width")
 
         plan = {
             "tile_idx": tile_idx,

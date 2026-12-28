@@ -77,6 +77,11 @@
 
 ### xDR
 
+- Validate 2D compressed FITS tile geometry against `int32` coordinate limits
+  and `int64` tile byte-size limits in both native and Python tile planners,
+  widen GPU tile restoration and dequantization index arithmetic to 64-bit,
+  add per-tile source and destination bounds guards in the CUDA kernels, and
+  skip zero-tile CuPy launches.
 - `GpuImageReader.read()`, `batch_to_device` and `batch_to_device_stream`
   return scaled 32-bit integer images (BITPIX = 32 with BSCALE or BZERO)
   as float64 instead of float32, so values above 2**24, including the

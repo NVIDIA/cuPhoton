@@ -581,3 +581,196 @@ def test_read_completion_requires_io_before_cuda_wait(io_complete):
         with pytest.raises(RuntimeError, match="GDS I/O completes"):
             completion.synchronize()
         assert waits == []
+
+
+@pytest.mark.parametrize(
+    ("data_shape", "tile_shape", "section", "match"),
+    [
+        (
+            (1, 2**31 + 1),
+            (1, 16384),
+            None,
+            "output dimensions exceed supported int32 range",
+        ),
+        (
+            (2**31 + 1, 1),
+            (16384, 1),
+            None,
+            "output dimensions exceed supported int32 range",
+        ),
+        (
+            (1, 2**31 + 1),
+            (1, 2**31 + 1),
+            (slice(0, 1), slice(0, 1)),
+            "tile full width exceeds supported int32 range",
+        ),
+        (
+            (2**31 + 1, 1),
+            (2**31 + 1, 1),
+            (slice(2**31, 2**31 + 1), slice(0, 1)),
+            "tile source row offset exceeds supported int32 range",
+        ),
+        (
+            (2**31, 2**31),
+            (2**31, 2**31),
+            (slice(0, 1), slice(0, 1)),
+            "tile byte size exceeds int64",
+        ),
+    ],
+)
+def test_tile_grid_2d_rejects_int32_and_int64_overflows(
+    data_shape, tile_shape, section, match
+):
+    comp_reader = object.__new__(GpuCompImageReader)
+    comp_reader.data_shape = data_shape
+    comp_reader.tile_shape = tile_shape
+    comp_reader.itemsize = 4
+    with pytest.raises(ValueError, match=match):
+        comp_reader._tile_grid_2d(section=section)
+
+
+def test_tile_grid_2d_allows_small_roi_across_int32_column_boundary():
+    comp_reader = object.__new__(GpuCompImageReader)
+    comp_reader.data_shape = (1, 2**31 + 1)
+    comp_reader.tile_shape = (1, 16384)
+    comp_reader.itemsize = 4
+    grid = comp_reader._tile_grid_2d(
+        section=(slice(0, 1), slice(2**31 - 8, 2**31 + 1))
+    )
+    (
+        tile_idx,
+        origins_r,
+        origins_c,
+        heights,
+        widths,
+        out_bytes,
+        sr,
+        sc,
+        shape,
+    ) = grid
+    assert shape == (1, 9)
+    np.testing.assert_array_equal(tile_idx, [131071, 131072])
+    np.testing.assert_array_equal(origins_r, [0, 0])
+    np.testing.assert_array_equal(origins_c, [0, 8])
+    np.testing.assert_array_equal(heights, [1, 1])
+    np.testing.assert_array_equal(widths, [8, 1])
+    np.testing.assert_array_equal(out_bytes, [16384 * 4, 4])
+    np.testing.assert_array_equal(sr, [0, 0])
+    np.testing.assert_array_equal(sc, [16384 - 8, 0])
+
+
+def test_xdr_kernels_skip_zero_tile_launches_and_use_64bit_indexing(
+    monkeypatch,
+):
+    from cuphoton.xdr import kernels
+
+    launches = []
+    sources = {}
+
+    class SpyKernel:
+        def __init__(self, src, name):
+            sources[name] = src
+
+        def __call__(self, grid, block, args):
+            launches.append((grid, block, args))
+
+    fake_cupy = SimpleNamespace(
+        RawKernel=SpyKernel,
+        int32=np.int32,
+        int64=np.int64,
+        float32=np.float32,
+        float64=np.float64,
+    )
+    monkeypatch.setitem(sys.modules, "cupy", fake_cupy)
+    kernels._scatter_tiles_2d_kernel.cache_clear()
+    kernels._scatter_native_tiles_2d_kernel.cache_clear()
+    kernels._unshuffle_gzip2_kernel.cache_clear()
+    kernels._dequantize_int_to_float_kernel.cache_clear()
+
+    empty_i64 = np.empty(0, dtype=np.int64)
+    empty_i32 = np.empty(0, dtype=np.int32)
+    empty_f64 = np.empty(0, dtype=np.float64)
+    empty_u8 = np.empty(0, dtype=np.uint8)
+    out_i4 = np.empty((2, 2), dtype=np.int32)
+    out_f4 = np.empty((2, 2), dtype=np.float32)
+
+    kernels.scatter_tiles_2d(
+        empty_u8,
+        out_i4,
+        empty_i64,
+        empty_i64,
+        empty_i32,
+        empty_i32,
+        empty_i32,
+        empty_i32,
+        empty_i32,
+        empty_i32,
+        empty_i32,
+        4,
+        shuffled=True,
+    )
+    kernels.scatter_native_tiles_2d(
+        empty_u8,
+        out_i4,
+        empty_i64,
+        empty_i32,
+        empty_i32,
+        empty_i32,
+        empty_i32,
+        empty_i32,
+        empty_i32,
+        empty_i32,
+        4,
+    )
+    kernels.unshuffle_gzip2_tiles(empty_u8, empty_u8, empty_i64, empty_i64, 4)
+    kernels.dequantize_int_to_float(
+        out_i4,
+        out_f4,
+        empty_i32,
+        empty_i32,
+        empty_i32,
+        empty_i32,
+        empty_f64,
+        empty_f64,
+    )
+    assert launches == []
+
+    # Verify generated CUDA sources use 64-bit loop/pixel indexing and bounds.
+    kernels._scatter_tiles_2d_kernel(4, True, False)
+    kernels._scatter_native_tiles_2d_kernel(4)
+    kernels._unshuffle_gzip2_kernel(4)
+    kernels._dequantize_int_to_float_kernel(4, "f4", False)
+    for name, src in sources.items():
+        if name.startswith(("scatter_", "dequantize_")):
+            assert "const long long total = h * w;" in src
+            assert "for (long long i = threadIdx.x; i < total;" in src
+            assert "r0 + h > out_height" in src
+            assert "c0 + w > out_width" in src
+        if name.startswith("scatter_fits_tiles_"):
+            assert "src_off > tiles_nbytes - src_len" in src
+            assert "max_src_linear >= n_pixels" in src
+        if name.startswith("unshuffle_gzip2_"):
+            assert "off > nbytes - total" in src
+
+    # Reject tile counts above the CUDA grid limit before kernel launch.
+    fake_tiles = SimpleNamespace(size=2**31)
+    with pytest.raises(ValueError, match="exceeds CUDA grid limit"):
+        kernels.scatter_tiles_2d(
+            empty_u8,
+            out_i4,
+            fake_tiles,
+            empty_i64,
+            empty_i32,
+            empty_i32,
+            empty_i32,
+            empty_i32,
+            empty_i32,
+            empty_i32,
+            empty_i32,
+            4,
+            shuffled=False,
+        )
+    kernels._scatter_tiles_2d_kernel.cache_clear()
+    kernels._scatter_native_tiles_2d_kernel.cache_clear()
+    kernels._unshuffle_gzip2_kernel.cache_clear()
+    kernels._dequantize_int_to_float_kernel.cache_clear()
