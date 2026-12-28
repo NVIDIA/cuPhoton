@@ -159,3 +159,93 @@ def test_overwrite_staging_collision_preserves_existing_files(
     assert (first.run_dir / "keep.txt").read_text() == "staged result"
     run_artifacts.cleanup_failed_run(first)
     assert (tmp_path / "run").is_dir()
+
+
+def test_finalize_rename_failure_restores_prior_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old_run = tmp_path / "run"
+    old_run.mkdir()
+    (old_run / "old.txt").write_text("old run")
+    paths = create_run_paths(
+        OutputConfig(root_dir=tmp_path, name="run", overwrite=True),
+        "psf-adam",
+    )
+    (paths.run_dir / "new.txt").write_text("new run")
+
+    real_rename = Path.rename
+
+    def failing_install(self: Path, target: Path) -> Path:
+        if self == paths.run_dir:
+            raise OSError("install rename failed")
+        return real_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", failing_install)
+
+    with pytest.raises(OSError, match="install rename failed"):
+        run_artifacts.finalize_run_paths(paths)
+    run_artifacts.cleanup_failed_run(paths)
+
+    assert old_run.is_dir()
+    assert (old_run / "old.txt").read_text() == "old run"
+    assert not paths.run_dir.exists()
+    assert list(tmp_path.glob(".run.bak-*")) == []
+
+
+def test_finalize_failed_rollback_retains_backup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old_run = tmp_path / "run"
+    old_run.mkdir()
+    (old_run / "old.txt").write_text("old run")
+    paths = create_run_paths(
+        OutputConfig(root_dir=tmp_path, name="run", overwrite=True),
+        "psf-adam",
+    )
+    (paths.run_dir / "new.txt").write_text("new run")
+
+    real_rename = Path.rename
+
+    def failing_install_and_rollback(self: Path, target: Path) -> Path:
+        if self == paths.run_dir:
+            raise OSError("install rename failed")
+        if self.name == "previous" and target == old_run:
+            raise OSError("rollback rename failed")
+        return real_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", failing_install_and_rollback)
+
+    with pytest.raises(OSError, match="rollback rename failed"):
+        run_artifacts.finalize_run_paths(paths)
+    run_artifacts.cleanup_failed_run(paths)
+
+    backups = list(tmp_path.glob(".run.bak-*"))
+    assert len(backups) == 1
+    assert (backups[0] / "previous" / "old.txt").read_text() == "old run"
+    assert not paths.run_dir.exists()
+
+
+@pytest.mark.parametrize("relation", ["same", "ancestor", "descendant"])
+def test_create_run_paths_rejects_overlapping_protected_paths(
+    tmp_path: Path, relation: str
+) -> None:
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    if relation == "same":
+        protected = run_dir
+    elif relation == "ancestor":
+        protected = tmp_path
+    else:
+        protected = run_dir / "nested" / "input.npy"
+        protected.parent.mkdir(parents=True)
+        protected.write_text("input")
+
+    with pytest.raises(ValueError, match="overlaps input path"):
+        create_run_paths(
+            OutputConfig(root_dir=tmp_path, name="run", overwrite=True),
+            "psf-adam",
+            protected_paths=(protected,),
+        )
+    assert run_dir.is_dir()
+    if relation == "descendant":
+        assert protected.read_text() == "input"

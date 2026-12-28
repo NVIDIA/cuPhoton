@@ -75,6 +75,14 @@
   sidecar creation and radio shard merging. See the
   [xBeam guide](docs/xbeam/README.md) for installation and examples.
 
+### xImage
+
+- Preserve the previous run directory when `finalize_run_paths` fails during an
+  `output.overwrite=true` swap by moving it to a sibling backup and restoring
+  it on rename failure, retaining the backup if rollback itself fails.
+- Reject xImage PSF calibration and reconstruction runs whose destination run
+  directory overlaps the resolved config, data store, or `psf_path` inputs.
+
 ### xDR
 
 - `GpuImageReader.read()`, `batch_to_device` and `batch_to_device_stream`
