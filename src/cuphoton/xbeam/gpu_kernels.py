@@ -650,6 +650,8 @@ def apply_residual_phase(
         raise ValueError(
             "spectrum must have one row per packed parameter block"
         )
+    if not spectrum.flags.c_contiguous:
+        raise ValueError("spectrum must be C-contiguous for in-place phase")
     if (
         frequencies.dtype != xp.float64
         or frequencies.shape != (spectrum.shape[1],)
@@ -659,7 +661,14 @@ def apply_residual_phase(
             "residual frequencies must be a contiguous float64 vector "
             "with one value per channel"
         )
+    channel_count = int(spectrum.shape[1])
+    if channel_count > np.iinfo(np.int32).max:
+        raise ValueError("residual channel count exceeds the kernel range")
     element_count = int(spectrum.size)
+    if element_count == 0:
+        return spectrum
+    if element_count > np.iinfo(np.int64).max:
+        raise ValueError("residual spectrum size exceeds the kernel range")
     threads = 256
     blocks = (element_count + threads - 1) // threads
     _residual_kernel(spectrum.dtype == xp.complex128)(
@@ -670,7 +679,7 @@ def apply_residual_phase(
             block_parameters,
             frequencies,
             np.int64(element_count),
-            np.int32(spectrum.shape[-1]),
+            np.int32(channel_count),
         ),
     )
     return spectrum
