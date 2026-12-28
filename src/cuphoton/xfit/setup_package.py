@@ -57,6 +57,7 @@ class CUDAExtension(Extension):
             sources=[str(_SOURCE / "native_ext.cpp")],
             depends=[
                 str(_SOURCE / "native_api.h"),
+                str(_SOURCE / "native_bounds.h"),
                 str(_SOURCE / "native.cu"),
                 str(_SOURCE / "native_pipeline.cuh"),
                 str(_SOURCE / "native_norm.cu"),

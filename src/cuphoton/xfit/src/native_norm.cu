@@ -6,7 +6,10 @@
 // Scaled row norms using the CuPy 14.1.1 CUB and singleton reduction order.
 // Algorithm reference: cupy/cupy v14.1.1 cupy/_core/_cub_reduction.pyx.
 // Singleton fallback reference: cupy/_core/_reduction.pyx at the same tag.
+#include "native_bounds.h"
+
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <climits>
 #include <cub/block/block_reduce.cuh>
@@ -34,9 +37,10 @@ __global__ void norm_rows(const T* input, T* output, int observations) {
     using Reduce = cub::BlockReduce<T, block_size>;
     __shared__ typename Reduce::TempStorage storage;
     const T* row = input + std::size_t(blockIdx.x) * observations;
+    const std::size_t count = std::size_t(observations);
     T local_scale = Legacy ? T(1) : T(0);
     if constexpr (!Legacy) {
-        for (int i = threadIdx.x; i < observations; i += block_size) {
+        for (std::size_t i = threadIdx.x; i < count; i += block_size) {
             local_scale = Maximum<T>()(local_scale, abs(row[i]));
         }
     }
@@ -48,12 +52,13 @@ __global__ void norm_rows(const T* input, T* output, int observations) {
     __syncthreads();
     T safe_scale = scale > T(0) ? scale : T(1);
     T aggregate = 0;
-    for (int tile = 0; tile < observations; tile += block_size * 4) {
+    for (std::size_t tile = 0; tile < count;
+        tile += std::size_t(block_size) * 4) {
         T values[4];
 #pragma unroll
         for (int j = 0; j < 4; ++j) {
-            int index = tile + int(threadIdx.x) * 4 + j;
-            T value = index < observations ? row[index] / safe_scale : T(0);
+            std::size_t index = tile + std::size_t(threadIdx.x) * 4 + j;
+            T value = index < count ? row[index] / safe_scale : T(0);
             values[j] = value * value;
         }
         aggregate =
@@ -72,9 +77,12 @@ __global__ void norm_singleton(
     int tid = threadIdx.x;
     int output_index = tid % stride;
     int first = output_index + tid / stride;
+    const std::size_t count = std::size_t(observations);
+    const std::size_t step = std::size_t(512 / stride);
     T local_scale = Legacy ? T(1) : T(0);
     if constexpr (!Legacy) {
-        for (int index = first; index < observations; index += 512 / stride) {
+        for (std::size_t index = std::size_t(first); index < count;
+            index += step) {
             local_scale = Maximum<T>()(local_scale, abs(input[index]));
         }
     }
@@ -90,7 +98,7 @@ __global__ void norm_singleton(
     T safe_scale = scale > T(0) ? scale : T(1);
     __syncthreads();
     T value = 0;
-    for (int index = first; index < observations; index += 512 / stride) {
+    for (std::size_t index = std::size_t(first); index < count; index += step) {
         T normalized = input[index] / safe_scale;
         value += normalized * normalized;
     }
@@ -129,8 +137,10 @@ void launch(
             <<<1, 512, 0, stream>>>(input, output, observations, stride);
         return;
     }
+    const unsigned int tiles =
+        cuphoton::xfit::grid_blocks(std::size_t(observations), 4);
     int blocks = 32;
-    while (blocks < 512 && blocks < (observations + 3) / 4) {
+    while (blocks < 512 && static_cast<unsigned int>(blocks) < tiles) {
         blocks *= 2;
     }
     switch (blocks) {
