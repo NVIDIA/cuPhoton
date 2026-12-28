@@ -110,6 +110,7 @@ def test_overwrite_only_replaces_the_selected_run(tmp_path: Path) -> None:
     assert (old_run / "new.txt").read_text() == "new run"
     assert not (old_run / "old.txt").exists()
     assert (sibling / "keep.txt").read_text() == "other run"
+    assert list(tmp_path.glob(".run.bak-*")) == []
 
 
 def test_run_creation_rejects_an_existing_directory_alias(
@@ -215,14 +216,72 @@ def test_finalize_failed_rollback_retains_backup(
 
     monkeypatch.setattr(Path, "rename", failing_install_and_rollback)
 
-    with pytest.raises(OSError, match="rollback rename failed"):
+    with pytest.raises(OSError) as exc_info:
         run_artifacts.finalize_run_paths(paths)
     run_artifacts.cleanup_failed_run(paths)
 
     backups = list(tmp_path.glob(".run.bak-*"))
     assert len(backups) == 1
-    assert (backups[0] / "previous" / "old.txt").read_text() == "old run"
+    previous_run = backups[0] / "previous"
+    assert str(previous_run) in str(exc_info.value)
+    assert "install rename failed" in str(exc_info.value)
+    assert "rollback rename failed" in str(exc_info.value)
+    assert (previous_run / "old.txt").read_text() == "old run"
     assert not paths.run_dir.exists()
+
+
+def test_finalize_rejects_target_replaced_by_regular_file(
+    tmp_path: Path,
+) -> None:
+    old_run = tmp_path / "run"
+    old_run.mkdir()
+    paths = create_run_paths(
+        OutputConfig(root_dir=tmp_path, name="run", overwrite=True),
+        "psf-adam",
+    )
+    (paths.run_dir / "new.txt").write_text("new run")
+    old_run.rmdir()
+    old_run.write_text("replacement file")
+
+    with pytest.raises(ValueError, match="not a directory"):
+        run_artifacts.finalize_run_paths(paths)
+    run_artifacts.cleanup_failed_run(paths)
+
+    assert old_run.is_file()
+    assert old_run.read_text() == "replacement file"
+    assert not paths.run_dir.exists()
+    assert list(tmp_path.glob(".run.bak-*")) == []
+
+
+def test_finalize_backup_rename_failure_preserves_prior_run_and_cleans_backup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old_run = tmp_path / "run"
+    old_run.mkdir()
+    (old_run / "old.txt").write_text("old run")
+    paths = create_run_paths(
+        OutputConfig(root_dir=tmp_path, name="run", overwrite=True),
+        "psf-adam",
+    )
+    (paths.run_dir / "new.txt").write_text("new run")
+
+    real_rename = Path.rename
+
+    def failing_backup(self: Path, target: Path) -> Path:
+        if self == old_run:
+            raise OSError("backup rename failed")
+        return real_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", failing_backup)
+
+    with pytest.raises(OSError, match="backup rename failed"):
+        run_artifacts.finalize_run_paths(paths)
+    run_artifacts.cleanup_failed_run(paths)
+
+    assert old_run.is_dir()
+    assert (old_run / "old.txt").read_text() == "old run"
+    assert not paths.run_dir.exists()
+    assert list(tmp_path.glob(".run.bak-*")) == []
 
 
 @pytest.mark.parametrize("relation", ["same", "ancestor", "descendant"])
@@ -249,3 +308,57 @@ def test_create_run_paths_rejects_overlapping_protected_paths(
     assert run_dir.is_dir()
     if relation == "descendant":
         assert protected.read_text() == "input"
+
+
+@pytest.mark.parametrize(
+    "case", ["leaf_symlink", "ancestor_dir_symlink", "outside_symlink"]
+)
+def test_create_run_paths_rejects_symlinked_protected_paths(
+    tmp_path: Path, case: str
+) -> None:
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    external_dir = tmp_path / "external"
+    external_dir.mkdir()
+    external_file = external_dir / "psfs.npy"
+    external_file.write_text("external")
+
+    if case == "leaf_symlink":
+        protected = run_dir / "psfs.npy"
+        protected.symlink_to(external_file)
+    elif case == "ancestor_dir_symlink":
+        link_dir = run_dir / "link_to_data"
+        link_dir.symlink_to(external_dir, target_is_directory=True)
+        protected = link_dir / "psfs.npy"
+    else:
+        inside_file = run_dir / "psfs.npy"
+        inside_file.write_text("inside")
+        protected = external_dir / "psfs_link.npy"
+        protected.symlink_to(inside_file)
+
+    with pytest.raises(ValueError, match="overlaps input path"):
+        create_run_paths(
+            OutputConfig(root_dir=tmp_path, name="run", overwrite=True),
+            "psf-adam",
+            protected_paths=(protected,),
+        )
+    assert run_dir.is_dir()
+    assert list(tmp_path.glob(".run.tmp-*")) == []
+
+
+def test_create_run_paths_allows_dotdot_path_escaping_run_dir(
+    tmp_path: Path,
+) -> None:
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    protected = run_dir / ".." / "outside" / "psfs.npy"
+
+    paths = create_run_paths(
+        OutputConfig(root_dir=tmp_path, name="run", overwrite=True),
+        "psf-adam",
+        protected_paths=(protected,),
+    )
+    run_artifacts.cleanup_failed_run(paths)
+    assert run_dir.is_dir()

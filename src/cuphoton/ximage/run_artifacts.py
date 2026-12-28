@@ -50,15 +50,21 @@ def _reject_overlapping_inputs(
     resolved_target = final_run_dir.resolve()
     for raw_path in protected_paths:
         expanded = Path(raw_path).expanduser()
-        candidates = [expanded.resolve()]
-        if expanded.name:
-            candidates.append(expanded.parent.resolve() / expanded.name)
-        for candidate in candidates:
-            if _paths_overlap(resolved_target, candidate):
+        resolved_input = expanded.resolve()
+        if _paths_overlap(resolved_target, resolved_input):
+            raise ValueError(
+                f"Run directory {resolved_target} overlaps input path "
+                f"{resolved_input}"
+            )
+        cur = Path(os.path.abspath(expanded))
+        while cur.name:
+            candidate = cur.parent.resolve() / cur.name
+            if candidate.is_relative_to(resolved_target):
                 raise ValueError(
                     f"Run directory {resolved_target} overlaps input path "
                     f"{candidate}"
                 )
+            cur = cur.parent
 
 
 def create_run_paths(
@@ -133,9 +139,17 @@ def finalize_run_paths(paths: RunPaths) -> Path:
                 paths.final_run_dir.rename(previous_run)
             try:
                 paths.run_dir.rename(paths.final_run_dir)
-            except BaseException:
+            except BaseException as install_exc:
                 if previous_run is not None and previous_run.exists():
-                    previous_run.rename(paths.final_run_dir)
+                    try:
+                        previous_run.rename(paths.final_run_dir)
+                    except OSError as rollback_exc:
+                        raise OSError(
+                            f"Failed to install {paths.final_run_dir} "
+                            f"({install_exc}) and failed to restore previous "
+                            f"run ({rollback_exc}); backup retained at "
+                            f"{previous_run}"
+                        ) from rollback_exc
                 raise
             installed = True
         finally:

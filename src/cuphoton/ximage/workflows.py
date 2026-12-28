@@ -157,7 +157,7 @@ def run_psf_solve(
         write_summary(paths.summary_path, summary)
         final_run_dir = finalize_run_paths(paths)
         return WorkflowResult(final_run_dir, summary)
-    except Exception:
+    except BaseException:
         cleanup_failed_run(paths)
         raise
     finally:
@@ -299,7 +299,7 @@ def run_reconstruction(
         write_summary(paths.summary_path, summary)
         final_run_dir = finalize_run_paths(paths)
         return WorkflowResult(final_run_dir, summary)
-    except Exception:
+    except BaseException:
         cleanup_failed_run(paths)
         raise
     finally:

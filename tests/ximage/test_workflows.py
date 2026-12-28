@@ -339,26 +339,84 @@ def test_run_reconstruction_closes_bundle_when_exposure_selection_fails(
     assert not (tmp_path / "selection-failure").exists()
 
 
-def test_run_psf_solve_rejects_output_overlapping_data_dir(
+def test_run_psf_solve_cleans_staging_dir_on_keyboard_interrupt(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    data_dir = tmp_path / "dataset"
-    data_dir.mkdir()
+    existing = tmp_path / "psf-interrupt"
+    existing.mkdir()
+    sentinel = existing / "sentinel.txt"
+    sentinel.write_text("keep")
+
+    bundle = _FakeBundle(tmp_path / "data")
+
+    class _InterruptedBackend:
+        def solve_psf(self, *args, **kwargs):
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(
+        workflows, "load_ximage_bundle", lambda *args, **kwargs: bundle
+    )
+    monkeypatch.setattr(
+        workflows, "get_backend", lambda backend: _InterruptedBackend()
+    )
+    config_path = tmp_path / "psf-interrupt.yaml"
+    config_path.write_text(
+        yaml.safe_dump(
+            {
+                "backend": "torch",
+                "method": "mm",
+                "data": {"base": str(tmp_path / "data")},
+                "output": {
+                    "root_dir": str(tmp_path),
+                    "name": "psf-interrupt",
+                    "overwrite": True,
+                },
+                "psf_artifact": "psfs",
+            },
+            sort_keys=False,
+        )
+    )
+
+    with pytest.raises(KeyboardInterrupt):
+        run_psf_solve(config_path)
+
+    assert existing.is_dir()
+    assert sentinel.read_text() == "keep"
+    assert list(tmp_path.glob(".psf-interrupt.tmp-*")) == []
+    assert bundle.tracker.close_calls == 1
+
+
+@pytest.mark.parametrize("overlap_target", ["data", "config"])
+def test_run_psf_solve_rejects_output_overlapping_data_dir(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    overlap_target: str,
+) -> None:
+    run_dir = tmp_path / "dataset"
+    run_dir.mkdir()
+    data_dir = run_dir if overlap_target == "data" else tmp_path / "data"
+    data_dir.mkdir(exist_ok=True)
     sentinel = data_dir / "psfs.npy"
     np.save(
         sentinel,
         np.ones((3, 3, 1, 1), dtype=np.float64),
         allow_pickle=False,
     )
-    bundle = _FakeBundle(data_dir)
     monkeypatch.setattr(
-        workflows, "load_ximage_bundle", lambda *args, **kwargs: bundle
+        workflows,
+        "load_ximage_bundle",
+        lambda *args, **kwargs: pytest.fail(
+            "load_ximage_bundle must not run on overlap"
+        ),
     )
     monkeypatch.setattr(
-        workflows, "get_backend", lambda backend: _FakePsfBackend()
+        workflows,
+        "get_backend",
+        lambda backend: pytest.fail("get_backend must not run on overlap"),
     )
-    config_path = tmp_path / "psf-overlap.yaml"
+    config_dir = run_dir if overlap_target == "config" else tmp_path
+    config_path = config_dir / "psf-overlap.yaml"
     config_path.write_text(
         yaml.safe_dump(
             {
@@ -380,6 +438,8 @@ def test_run_psf_solve_rejects_output_overlapping_data_dir(
         run_psf_solve(config_path)
 
     assert sentinel.exists()
+    assert config_path.exists()
+    assert list(tmp_path.glob(".dataset.tmp-*")) == []
 
 
 @pytest.mark.parametrize("overlap_target", ["data", "psf", "config"])
@@ -424,14 +484,17 @@ def test_run_reconstruction_rejects_output_overlapping_inputs(
             sort_keys=False,
         )
     )
-    bundle = _FakeBundle(data_dir)
     monkeypatch.setattr(
-        workflows, "load_ximage_bundle", lambda *args, **kwargs: bundle
+        workflows,
+        "load_ximage_bundle",
+        lambda *args, **kwargs: pytest.fail(
+            "load_ximage_bundle must not run on overlap"
+        ),
     )
     monkeypatch.setattr(
         workflows,
         "get_backend",
-        lambda backend: _FakeReconstructionBackend(),
+        lambda backend: pytest.fail("get_backend must not run on overlap"),
     )
 
     with pytest.raises(ValueError, match="overlaps input path"):
@@ -440,3 +503,4 @@ def test_run_reconstruction_rejects_output_overlapping_inputs(
     assert data_sentinel.exists()
     assert psf_path.exists()
     assert config_path.exists()
+    assert list(tmp_path.glob(".target-dir.tmp-*")) == []
