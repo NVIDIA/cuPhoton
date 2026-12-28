@@ -108,6 +108,28 @@ def _validate_tile_count(n_tiles: int) -> int:
     return n_tiles
 
 
+def _validate_scatter_output(d_out, itemsize: int) -> int:
+    if d_out.ndim != 2:
+        raise ValueError("output array must be 2D")
+    pix_stride_out = int(d_out.strides[0])  # row stride in bytes
+    if d_out.strides[1] != itemsize:
+        raise ValueError("output pixels must be contiguous")
+    if pix_stride_out < 0 or (
+        d_out.shape[0] > 1 and pix_stride_out < d_out.shape[1] * itemsize
+    ):
+        raise ValueError(
+            "output row stride must be non-negative and cover row width"
+        )
+    return pix_stride_out
+
+
+_SCATTER_TILE_GEOM_GUARD = (
+    "if (r0 < 0 || c0 < 0 || h <= 0 || w <= 0 || sr < 0 || sc < 0\n"
+    "            || fw <= 0 || sc + w > fw || r0 + h > out_height\n"
+    "            || c0 + w > out_width || src_off < 0"
+)
+
+
 def scatter_tiles_2d(
     d_tiles_concat,
     d_out,
@@ -138,9 +160,7 @@ def scatter_tiles_2d(
     bytes are read without modification.
     """
 
-    pix_stride_out = d_out.strides[0]  # row stride in bytes
-    if d_out.strides[1] != itemsize:
-        raise ValueError("output pixels must be contiguous")
+    pix_stride_out = _validate_scatter_output(d_out, itemsize)
     n_tiles = _validate_tile_count(int(tile_byte_offsets.size))
     if n_tiles == 0:
         return
@@ -154,7 +174,7 @@ def scatter_tiles_2d(
         (threads_per_block,),
         (
             d_tiles_concat,
-            np.int64(d_tiles_concat.size),
+            np.int64(d_tiles_concat.nbytes),
             d_out,
             np.int64(d_out.shape[0]),
             np.int64(d_out.shape[1]),
@@ -212,9 +232,7 @@ def _scatter_tiles_2d_kernel(
         const long long sr = src_off_row[t];
         const long long sc = src_off_col[t];
         const long long fw = tile_full_w[t];
-        if (r0 < 0 || c0 < 0 || h <= 0 || w <= 0 || sr < 0 || sc < 0
-            || fw <= 0 || sc + w > fw || r0 + h > out_height
-            || c0 + w > out_width || src_off < 0 || src_len < 0
+        {_SCATTER_TILE_GEOM_GUARD} || src_len < 0
             || src_len % ITEMSIZE != 0 || src_off > tiles_nbytes - src_len) {{
             return;
         }}
@@ -270,9 +288,7 @@ def scatter_native_tiles_2d(
     equal to the crop widths.
     """
 
-    pix_stride_out = d_out.strides[0]  # row stride in bytes
-    if d_out.strides[1] != itemsize:
-        raise ValueError("output pixels must be contiguous")
+    pix_stride_out = _validate_scatter_output(d_out, itemsize)
     n_tiles = _validate_tile_count(int(tile_byte_offsets.size))
     if n_tiles == 0:
         return
@@ -284,7 +300,7 @@ def scatter_native_tiles_2d(
         (threads_per_block,),
         (
             d_tiles_concat,
-            np.int64(d_tiles_concat.size),
+            np.int64(d_tiles_concat.nbytes),
             d_out,
             np.int64(d_out.shape[0]),
             np.int64(d_out.shape[1]),
@@ -333,14 +349,13 @@ def _scatter_native_tiles_2d_kernel(itemsize: int):
         const long long sr = src_off_row[t];
         const long long sc = src_off_col[t];
         const long long fw = tile_full_w[t];
-        if (r0 < 0 || c0 < 0 || h <= 0 || w <= 0 || sr < 0 || sc < 0
-            || fw <= 0 || sc + w > fw || r0 + h > out_height
-            || c0 + w > out_width || src_off < 0 || src_off > tiles_nbytes) {{
+        {_SCATTER_TILE_GEOM_GUARD} || src_off > tiles_nbytes) {{
             return;
         }}
-        const long long max_src_bytes =
-            ((sr + h - 1) * fw + (sc + w - 1) + 1) * ITEMSIZE;
-        if (max_src_bytes > tiles_nbytes - src_off) {{
+        const long long avail_pixels = (tiles_nbytes - src_off) / ITEMSIZE;
+        const long long max_src_linear =
+            (sr + h - 1) * fw + (sc + w - 1);
+        if (max_src_linear >= avail_pixels) {{
             return;
         }}
         const long long total = h * w;
@@ -417,7 +432,7 @@ def unshuffle_gzip2_tiles(
     n_tiles = _validate_tile_count(int(tile_byte_offsets.size))
     if n_tiles == 0:
         return
-    if d_shuffled.size != d_interleaved.size:
+    if d_shuffled.nbytes != d_interleaved.nbytes:
         raise ValueError(
             "d_shuffled and d_interleaved must have the same size"
         )
@@ -428,7 +443,7 @@ def unshuffle_gzip2_tiles(
         (
             d_shuffled,
             d_interleaved,
-            np.int64(d_shuffled.size),
+            np.int64(d_shuffled.nbytes),
             tile_byte_offsets,
             tile_byte_lengths,
         ),

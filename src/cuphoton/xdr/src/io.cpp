@@ -553,7 +553,7 @@ std::int32_t checked_tile_i32(std::int64_t value, const char* name) {
         || value
             > static_cast<std::int64_t>(
                 std::numeric_limits<std::int32_t>::max())) {
-        throw std::overflow_error(
+        throw std::invalid_argument(
             std::string("FITS tile ") + name
             + " exceeds supported int32 range");
     }
@@ -568,11 +568,11 @@ std::int64_t checked_tile_bytes(
     }
     const auto max_i64 = std::numeric_limits<std::int64_t>::max();
     if (height > max_i64 / width) {
-        throw std::overflow_error("FITS tile pixel count exceeds int64");
+        throw std::invalid_argument("FITS tile pixel count exceeds int64");
     }
     const auto pixels = height * width;
     if (pixels > max_i64 / static_cast<std::int64_t>(itemsize)) {
-        throw std::overflow_error("FITS tile byte size exceeds int64");
+        throw std::invalid_argument("FITS tile byte size exceeds int64");
     }
     return pixels * static_cast<std::int64_t>(itemsize);
 }
@@ -606,20 +606,30 @@ void build_tile_grid_2d(
 
     hdu.out_h = roi_r1 - roi_r0;
     hdu.out_w = roi_c1 - roi_c0;
+    if (roi_r0 >= roi_r1 || roi_c0 >= roi_c1) {
+        return;
+    }
     const auto max_i32 =
         static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max());
     if (hdu.out_h > max_i32 || hdu.out_w > max_i32) {
-        throw std::overflow_error(
+        throw std::invalid_argument(
             "FITS output dimensions exceed supported int32 range");
     }
+    const auto max_i64 = std::numeric_limits<std::int64_t>::max();
+    const auto n_rows_in_grid = (H - 1) / th + 1;
     const auto n_cols_in_grid = (W - 1) / tw + 1;
+    if (n_rows_in_grid > max_i64 / n_cols_in_grid) {
+        throw std::invalid_argument("FITS tile grid size exceeds int64");
+    }
 
-    for (std::int64_t tr0 = 0; tr0 < H; ) {
+    const auto r_tile_start = (roi_r0 / th) * th;
+    const auto c_tile_start = (roi_c0 / tw) * tw;
+    for (std::int64_t tr0 = r_tile_start; tr0 < roi_r1; ) {
         const auto t_h_full = std::min(th, H - tr0);
-        for (std::int64_t tc0 = 0; tc0 < W; ) {
+        const auto inter_r0 = std::max(tr0, roi_r0);
+        const auto inter_r1 = std::min(tr0 + t_h_full, roi_r1);
+        for (std::int64_t tc0 = c_tile_start; tc0 < roi_c1; ) {
             const auto t_w_full = std::min(tw, W - tc0);
-            const auto inter_r0 = std::max(tr0, roi_r0);
-            const auto inter_r1 = std::min(tr0 + t_h_full, roi_r1);
             const auto inter_c0 = std::max(tc0, roi_c0);
             const auto inter_c1 = std::min(tc0 + t_w_full, roi_c1);
             if (inter_r0 < inter_r1 && inter_c0 < inter_c1) {
@@ -650,12 +660,12 @@ void build_tile_grid_2d(
                 hdu.src_off_c.push_back(src_c);
                 hdu.tile_full_w.push_back(full_w);
             }
-            if (tc0 >= W - t_w_full) {
+            if (tc0 >= roi_c1 - t_w_full) {
                 break;
             }
             tc0 += tw;
         }
-        if (tr0 >= H - t_h_full) {
+        if (tr0 >= roi_r1 - t_h_full) {
             break;
         }
         tr0 += th;

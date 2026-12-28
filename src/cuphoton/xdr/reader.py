@@ -300,12 +300,27 @@ class GpuCompImageReader:
 
         out_h = roi_r1 - roi_r0
         out_w = roi_c1 - roi_c0
+        if roi_r0 >= roi_r1 or roi_c0 >= roi_c1:
+            return (
+                np.empty(0, dtype=np.int64),
+                np.empty(0, dtype=np.int32),
+                np.empty(0, dtype=np.int32),
+                np.empty(0, dtype=np.int32),
+                np.empty(0, dtype=np.int32),
+                np.empty(0, dtype=np.int64),
+                np.empty(0, dtype=np.int32),
+                np.empty(0, dtype=np.int32),
+                (out_h, out_w),
+            )
         if out_h > _INT32_MAX or out_w > _INT32_MAX:
             raise ValueError(
                 "FITS output dimensions exceed supported int32 range"
             )
 
-        n_cols_in_grid = (W + tw - 1) // tw
+        n_rows_in_grid = (H - 1) // th + 1
+        n_cols_in_grid = (W - 1) // tw + 1
+        if n_rows_in_grid * n_cols_in_grid > _INT64_MAX:
+            raise ValueError("FITS tile grid size exceeds int64")
 
         idx = []
         orig_r = []
@@ -316,14 +331,14 @@ class GpuCompImageReader:
         src_off_r = []
         src_off_c = []
 
-        for tr0 in range(0, H, th):
+        r_tile_start = (roi_r0 // th) * th
+        c_tile_start = (roi_c0 // tw) * tw
+        for tr0 in range(r_tile_start, roi_r1, th):
             t_h_full = min(th, H - tr0)
-            for tc0 in range(0, W, tw):
+            inter_r0 = max(tr0, roi_r0)
+            inter_r1 = min(tr0 + t_h_full, roi_r1)
+            for tc0 in range(c_tile_start, roi_c1, tw):
                 t_w_full = min(tw, W - tc0)
-                # Tile covers rows [tr0, tr0+t_h_full) and columns
-                # [tc0, tc0+t_w_full).
-                inter_r0 = max(tr0, roi_r0)
-                inter_r1 = min(tr0 + t_h_full, roi_r1)
                 inter_c0 = max(tc0, roi_c0)
                 inter_c1 = min(tc0 + t_w_full, roi_c1)
                 if inter_r0 >= inter_r1 or inter_c0 >= inter_c1:
@@ -353,7 +368,6 @@ class GpuCompImageReader:
                 # Offset inside decompressed tile for partial-tile copies.
                 src_off_r.append(s_row)
                 src_off_c.append(s_col)
-                # Also need the full tile width for scatter indexing.
         return (
             np.asarray(idx, dtype=np.int64),
             np.asarray(orig_r, dtype=np.int32),
@@ -397,11 +411,11 @@ class GpuCompImageReader:
 
         H, W = self.data_shape
         th, tw = self.tile_shape
-        n_cols_in_grid = (W + tw - 1) // tw
+        n_cols_in_grid = (W - 1) // tw + 1
         tile_full_w = np.empty(tile_idx.size, dtype=np.int32)
         for k, row_i in enumerate(tile_idx):
             tc0 = (int(row_i) % n_cols_in_grid) * tw
-            tile_full_w[k] = _checked_tile_i32(min(tw, W - tc0), "full width")
+            tile_full_w[k] = min(tw, W - tc0)
 
         plan = {
             "tile_idx": tile_idx,

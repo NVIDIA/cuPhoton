@@ -187,6 +187,9 @@ PyObject* restore_fits_tiles(PyObject*, PyObject* arguments) {
         arrays[0].require('u', 1, 1);
         if (!arrays[1].writable || arrays[1].shape.size() != 2
             || arrays[1].strides[1] != itemsize
+            || arrays[1].strides[0] < 0
+            || (arrays[1].shape[0] > 1
+                && arrays[1].strides[0] < arrays[1].shape[1] * itemsize)
             || arrays[1].itemsize != itemsize
             || (itemsize != 1 && itemsize != 2 && itemsize != 4
                 && itemsize != 8)) {
