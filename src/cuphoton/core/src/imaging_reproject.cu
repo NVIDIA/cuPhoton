@@ -4,6 +4,7 @@
  */
 
 #include "imaging_api.h"
+#include "imaging_bounds.h"
 
 #include <cmath>
 #include <memory>
@@ -117,32 +118,6 @@ __device__ double sincpi(double t) {
 
 __device__ double lanczos_weight(double t, int a) {
     return fabs(t) <= double(a) ? sincpi(t) * sincpi(t / double(a)) : 0.0;
-}
-
-__device__ bool floor_in_support(
-    double coord, Index limit, int start, int window, Index& base) {
-    if (!isfinite(coord)) {
-        return false;
-    }
-    const double floored = floor(coord);
-    const double min_base = double(-(start + window - 1));
-    const double max_base = double(limit - 1 - start);
-    if (floored < min_base || floored > max_base) {
-        return false;
-    }
-    base = Index(floored);
-    return true;
-}
-
-__device__ Index clamp_round(double coord, Index limit) {
-    if (coord <= 0.0) {
-        return 0;
-    }
-    if (coord >= double(limit - 1)) {
-        return limit - 1;
-    }
-    const Index rounded = llround(coord);
-    return rounded < 0 ? 0 : (rounded >= limit ? limit - 1 : rounded);
 }
 
 __device__ void sample(
@@ -453,7 +428,8 @@ PyObject* prepare_mapping(PyObject*, PyObject* args) {
                 a->wait(guard.stream);
             }
             if (x.size) {
-                mapping_kernel<<<(x.size + 255) / 256, 256, 0, guard.stream>>>(
+                const unsigned int blocks = grid_blocks_1d(x.size, 256);
+                mapping_kernel<<<blocks, 256, 0, guard.stream>>>(
                     mapped.data<double>(),
                     xe.data<Index>(),
                     ye.data<Index>(),
@@ -522,7 +498,9 @@ PyObject* reproject(PyObject*, PyObject* args) {
         same_shape(x, y);
         same_shape(x, area);
         same_shape(x, valid);
-        if (source.shape[0] < 1 || source.shape[1] < 1 || interpolation < 0
+        if (source.shape[0] < 1 || source.shape[1] < 1
+            || source.shape[0] > kMaxExactDoubleIndex
+            || source.shape[1] > kMaxExactDoubleIndex || interpolation < 0
             || interpolation > 1
             || (interpolation == 1
                 && (a < 1 || (two_a ? 2 * a : 2 * a + 1) > 16))) {
@@ -585,8 +563,9 @@ PyObject* reproject(PyObject*, PyObject* args) {
             const auto launch = [&](auto mask_type) {
                 using Mask = decltype(mask_type);
                 if (x.size) {
+                    const unsigned int blocks = grid_blocks_1d(x.size, 128);
                     reproject_kernel<Mask>
-                        <<<(x.size + 127) / 128, 128, 0, guard.stream>>>(
+                        <<<blocks, 128, 0, guard.stream>>>(
                             out ? source.data<double>() : nullptr,
                             variance ? variance->data<double>() : nullptr,
                             mask ? mask->data<Mask>() : nullptr,
@@ -654,11 +633,8 @@ PyObject* mapping_edge_score(PyObject*, PyObject* args) {
                 arr->wait(guard.stream);
             }
             if (x.size) {
-                edge_score_kernel<<<
-                    (x.size + 255) / 256,
-                    256,
-                    0,
-                    guard.stream>>>(
+                const unsigned int blocks = grid_blocks_1d(x.size, 256);
+                edge_score_kernel<<<blocks, 256, 0, guard.stream>>>(
                     x.data<double>(),
                     y.data<double>(),
                     out.data<double>(),
@@ -701,11 +677,8 @@ PyObject* sample_mapping(PyObject*, PyObject* args) {
             }
             const Index count = indices.shape[0];
             if (count) {
-                sample_mapping_kernel<<<
-                    (count + 255) / 256,
-                    256,
-                    0,
-                    guard.stream>>>(
+                const unsigned int blocks = grid_blocks_1d(count, 256);
+                sample_mapping_kernel<<<blocks, 256, 0, guard.stream>>>(
                     x.data<double>(),
                     y.data<double>(),
                     indices.data<Index>(),

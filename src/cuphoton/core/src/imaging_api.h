@@ -10,8 +10,9 @@
 #include <cuda_runtime_api.h>
 #include <math_constants.h>
 
+#include "imaging_bounds.h"
+
 #include <cstdint>
-#include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -35,20 +36,6 @@ struct Detached {
     Detached(const Detached&) = delete;
     Detached& operator=(const Detached&) = delete;
 };
-
-inline bool is_supported_dtype(char kind, int itemsize) {
-    switch (kind) {
-    case 'b':
-        return itemsize == 1;
-    case 'f':
-        return itemsize == 2 || itemsize == 4 || itemsize == 8;
-    case 'i':
-    case 'u':
-        return itemsize == 1 || itemsize == 2 || itemsize == 4 || itemsize == 8;
-    default:
-        return false;
-    }
-}
 
 // Arguments retain the Python owners until the stream has completed. Calls
 // accept the consumer stream explicitly and join producer streams with events.
@@ -91,20 +78,17 @@ struct Array {
         const char* dtype = typestr && PyUnicode_Check(typestr)
             ? PyUnicode_AsUTF8(typestr)
             : nullptr;
-        if (!dtype || std::strlen(dtype) != 3
-            || (dtype[0] != '<' && dtype[0] != '|' && dtype[0] != '=')
-            || !dimensions || !data || !PyTuple_Check(dimensions)
+        if (!dtype) {
+            PyErr_Clear();
+            throw std::invalid_argument(
+                "invalid CUDA Array Interface shape, data or dtype");
+        }
+        if (!dimensions || !data || !PyTuple_Check(dimensions)
             || !PyTuple_Check(data) || PyTuple_Size(data) != 2) {
             throw std::invalid_argument(
                 "invalid CUDA Array Interface shape, data or dtype");
         }
-        kind = dtype[1];
-        try {
-            itemsize = std::stoi(dtype + 2);
-        } catch (...) {
-            throw std::invalid_argument("invalid CUDA array dtype");
-        }
-        if (!is_supported_dtype(kind, itemsize)) {
+        if (!is_supported_typestr(dtype, kind, itemsize)) {
             throw std::invalid_argument("unsupported CUDA array dtype");
         }
         pointer = PyLong_AsVoidPtr(PyTuple_GetItem(data, 0));
@@ -153,6 +137,10 @@ struct Array {
             }
             for (std::size_t i = 0; i < shape.size(); ++i) {
                 strides[i] = PyLong_AsLongLong(PyTuple_GetItem(layout, i));
+                if (PyErr_Occurred()) {
+                    PyErr_Clear();
+                    throw std::invalid_argument("invalid CUDA array strides");
+                }
             }
         } else {
             std::int64_t stride = itemsize;
@@ -264,7 +252,8 @@ struct DeviceBuffer {
     }
 };
 
-// Drain on errors too, before argument owners or intermediate buffers leave scope.
+// Drain on errors before argument owners leave scope. DeviceBuffer instances
+// allocated after StreamGuard are freed via cudaFree before ~StreamGuard runs.
 struct StreamGuard {
     cudaStream_t stream;
     bool synced = false;
@@ -278,7 +267,11 @@ struct StreamGuard {
     void sync() {
         synced = false;
         check(cudaGetLastError());
-        check(cudaStreamSynchronize(stream));
+        const cudaError_t status = cudaStreamSynchronize(stream);
+        if (status != cudaSuccess) {
+            synced = true;
+            check(status);
+        }
     }
     void finish() {
         sync();

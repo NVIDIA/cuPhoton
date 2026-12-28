@@ -5,16 +5,19 @@
 ### Core native imaging
 
 - Widen box, pixel, and grid-launch index arithmetic in native compact-source
-  selection (`imaging_selection.cu`) to 64-bit integers and validate box count
-  bounds before kernel launch, preventing 32-bit signed overflow and
-  out-of-bounds device writes on wide stamps or large box counts.
-- Reject malformed CUDA Array Interface `(kind, itemsize)` pairs (such as
-  `|b4` or `|f1`) and check Python error state after reading buffer pointers
-  and read-only flags in `imaging_api.h`.
-- Guard extreme finite coordinates before integer floor/round conversion in
-  native reprojection (`imaging_reproject.cu`) while preserving near-edge tap
-  support, and order `StreamGuard` inside `Detached` so stream cleanup never
-  synchronizes while holding the GIL.
+  selection (`imaging_selection.cu`) and reprojection (`imaging_reproject.cu`)
+  via shared 64-bit bounds helpers (`imaging_bounds.h`), validate box count
+  and grid bounds before kernel launch, and skip launching `stamp_bits` when
+  either `boxes` or `mask` is empty.
+- Reject malformed CUDA Array Interface typestrs (invalid `(kind, itemsize)`
+  pairs, big-endian dtypes, and `'|'` on multi-byte dtypes) and clear Python
+  error state immediately after `PyUnicode_AsUTF8`, `PyLong_AsVoidPtr`,
+  `PyObject_IsTrue`, and `strides` parsing in `imaging_api.h`.
+- Guard extreme or non-finite coordinates before integer floor/round
+  conversion in native reprojection (`imaging_reproject.cu`) while preserving
+  near-edge tap support, order `StreamGuard` inside `Detached` so stream
+  cleanup never synchronizes under the GIL, and avoid redundant destructor
+  syncs after a failed or final sync.
 
 ### Forced photometry
 

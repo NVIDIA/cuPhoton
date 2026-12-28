@@ -63,6 +63,7 @@ SOURCES = {
     "src/cuphoton/xfit/src/native_jacobian_lean.cu",
     "src/cuphoton/core/src/imaging_ext.cpp",
     "src/cuphoton/core/src/imaging_api.h",
+    "src/cuphoton/core/src/imaging_bounds.h",
     "src/cuphoton/core/src/imaging_copy.cu",
     "src/cuphoton/core/src/imaging_selection.cu",
     "src/cuphoton/core/src/imaging_reproject.cu",

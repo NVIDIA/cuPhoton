@@ -4,6 +4,7 @@
  */
 
 #include "imaging_api.h"
+#include "imaging_bounds.h"
 #include <cub/cub.cuh>
 #include <thrust/iterator/counting_iterator.h>
 #include <algorithm>
@@ -275,14 +276,13 @@ __global__ void stamp_bits(
     if (box >= count) {
         return;
     }
-    const auto* bounds = boxes + static_cast<std::size_t>(box) * 4;
-    const std::int64_t height = bounds[1] - bounds[0];
-    const std::int64_t span = bounds[3] - bounds[2];
-    const std::int64_t total_pixels = height * span;
+    const auto* bounds = boxes + stamp_box_offset(box);
+    std::int64_t span = 0;
+    const std::int64_t total_pixels = stamp_tile_pixels(bounds, span);
     for (std::int64_t pixel = threadIdx.x; pixel < total_pixels;
          pixel += blockDim.x) {
         const std::int64_t index =
-            (bounds[0] + pixel / span) * width + bounds[2] + pixel % span;
+            stamp_pixel_index(bounds, span, width, pixel);
         atomicOr(
             bits + static_cast<std::size_t>(index / 32),
             1U << static_cast<unsigned int>(index % 32));
@@ -374,8 +374,7 @@ PyObject* selection_candidates(PyObject*, PyObject* arguments) {
             }
             const int size = image.size, height = image.shape[0],
                       width = image.shape[1];
-            const unsigned int blocks =
-                static_cast<unsigned int>((image.size + 255) / 256);
+            const unsigned int blocks = grid_blocks_1d(image.size, 256);
             DeviceBuffer<bool> valid(size), peaks(size);
             DeviceBuffer<double> sortable(size), sorted(size), highpass(size),
                 threshold(1);
@@ -404,7 +403,7 @@ PyObject* selection_candidates(PyObject*, PyObject* arguments) {
             sort_values(sortable.get(), sorted.get(), size, stream.stream);
             // Smaller blocks bound the local storage used by median windows.
             const unsigned int highpass_blocks =
-                static_cast<unsigned int>((image.size + 127) / 128);
+                grid_blocks_1d(image.size, 128);
 #define HIGHPASS(CAPACITY)                                                     \
     highpass_kernel<CAPACITY><<<highpass_blocks, 128, 0, stream.stream>>>(     \
         image.data<double>(),                                                  \
@@ -608,7 +607,7 @@ PyObject* stamp_mask(PyObject*, PyObject* arguments) {
                 bits.count * sizeof(unsigned int),
                 stream.stream));
         }
-        if (boxes.shape[0]) {
+        if (boxes.shape[0] && mask.size) {
             stamp_bits<<<
                 static_cast<unsigned int>(boxes.shape[0]),
                 256,
@@ -620,8 +619,7 @@ PyObject* stamp_mask(PyObject*, PyObject* arguments) {
                 mask.shape[1]);
         }
         if (mask.size) {
-            const unsigned int blocks =
-                static_cast<unsigned int>((mask.size + 255) / 256);
+            const unsigned int blocks = grid_blocks_1d(mask.size, 256);
             expand_bits<<<blocks, 256, 0, stream.stream>>>(
                 bits.get(), mask.data<bool>(), mask.size);
         }
