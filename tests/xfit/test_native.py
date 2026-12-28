@@ -1233,6 +1233,32 @@ def test_native_fit_rejects_overlapping_buffers(overlap):
         )
 
 
+@pytest.mark.parametrize(
+    "dimensions",
+    [
+        (0, 11, 15, 1),
+        (2**31 // 64 + 1, 11, 15, 1),
+        (1, 0, 15, 1),
+        (1, 11, 0, 1),
+        (1, 11, 15, 2),
+        (1, 46341, 46341, 1),
+        (1, 26755, 26755, 3),
+    ],
+)
+def test_native_fit_rejects_out_of_range_dimensions(dimensions):
+    extension = _require_extension()
+    with pytest.raises(ValueError, match="invalid native image dimensions"):
+        extension.fit(
+            None,
+            (None,) * 4,
+            (None,) * 29,
+            (1e-8, 1e-8, 1e-8, 1e-3, 10.0, 0.3, 100),
+            dimensions,
+            (1.0, 1.0, 1.0),
+            0,
+        )
+
+
 @pytest.mark.parametrize("weight", [-1.0, np.nan, np.inf])
 def test_native_fit_rejects_invalid_split_weights(weight):
     extension = _require_extension()

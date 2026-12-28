@@ -64,6 +64,10 @@
   checking the fit and its uncertainty diagnostics. See
   [solver version selection](docs/components/xfit.md#choosing-the-solver-version).
 
+- Widen native xFit diagnostics kernel indexing, workspace sizing, and CUDA
+  grid-block calculations to 64-bit unsigned arithmetic, preventing 32-bit
+  signed integer overflow on large stamps and large batches.
+
 ### xBeam
 
 - Correlate uniformly sampled signals from arrays or HDF5 with NumPy or
