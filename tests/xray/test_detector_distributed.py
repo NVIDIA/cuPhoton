@@ -485,6 +485,90 @@ def test_merge_detector_artifact_shards(tmp_path, artifact_layout):
     assert [item["index"] for item in manifest["shard_runtimes"]] == [0, 1]
 
 
+def test_merge_detector_artifact_shards_preserves_prior_on_publish_failure(
+    tmp_path,
+    monkeypatch,
+):
+    import cuphoton.xray.detector_artifacts as detector_artifacts
+
+    left_v1 = _write_shard(
+        tmp_path / "left_v1",
+        index=0,
+        count=2,
+        roi_lower=(0, 0),
+        roi_dim=(3, 2),
+        global_roi_dim=(5, 2),
+        fill=1.0,
+    )
+    right_v1 = _write_shard(
+        tmp_path / "right_v1",
+        index=1,
+        count=2,
+        roi_lower=(3, 0),
+        roi_dim=(2, 2),
+        global_roi_dim=(5, 2),
+        fill=2.0,
+    )
+    merged = tmp_path / "merged"
+    merge_detector_artifact_shards(
+        shard_dirs=(left_v1, right_v1),
+        output_dir=merged,
+    )
+    prior_manifest = (merged / "manifest.json").read_text(encoding="utf-8")
+    shard_subdir = merged / "shards"
+    shard_subdir.mkdir()
+    (shard_subdir / "marker.txt").write_text("keep", encoding="utf-8")
+
+    left_v2 = _write_shard(
+        tmp_path / "left_v2",
+        index=0,
+        count=2,
+        roi_lower=(0, 0),
+        roi_dim=(3, 2),
+        global_roi_dim=(5, 2),
+        fill=10.0,
+    )
+    right_v2 = _write_shard(
+        tmp_path / "right_v2",
+        index=1,
+        count=2,
+        roi_lower=(3, 0),
+        roi_dim=(2, 2),
+        global_roi_dim=(5, 2),
+        fill=20.0,
+    )
+
+    real_move = detector_artifacts.shutil.move
+
+    def fail_on_manifest(source_path, target_path):
+        src = Path(source_path)
+        if (
+            src.parent.name.startswith(f".{merged.name}.tmp-")
+            and src.name == "manifest.json"
+        ):
+            raise OSError("simulated merge publish failure")
+        return real_move(source_path, target_path)
+
+    monkeypatch.setattr(detector_artifacts.shutil, "move", fail_on_manifest)
+
+    with pytest.raises(OSError, match="simulated merge publish failure"):
+        merge_detector_artifact_shards(
+            shard_dirs=(left_v2, right_v2),
+            output_dir=merged,
+        )
+
+    assert detector_artifact_complete(merged) is True
+    assert (merged / "manifest.json").read_text(
+        encoding="utf-8"
+    ) == prior_manifest
+    amp = load_detector_array(merged / "amp_all.npy")
+    np.testing.assert_allclose(amp[:, :3, :], 1.0)
+    np.testing.assert_allclose(amp[:, 3:, :], 2.0)
+    assert (shard_subdir / "marker.txt").read_text(encoding="utf-8") == "keep"
+    assert not list(tmp_path.glob(f".{merged.name}.tmp-*"))
+    assert not list(tmp_path.glob(f".{merged.name}.backup-*"))
+
+
 def test_merge_detector_artifact_shards_combines_diagnostic_records(tmp_path):
     left = _upgrade_shard_with_summary_diagnostics(
         _write_shard(

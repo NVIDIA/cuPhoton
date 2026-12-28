@@ -83,6 +83,13 @@
   unsigned 32-bit convention, are no longer rounded. These images now use
   twice the device memory. Scaled 8- and 16-bit images remain float32.
 
+### xRay
+
+- Preserve existing detector artifact and normalization cache outputs when
+  publication fails by backing up owned files before moving staged outputs
+  into place and rolling back on error, while leaving unrelated files and
+  subdirectories untouched.
+
 ## 0.1.3
 
 These changes are relative to 0.1.2. Version 0.1.3 is a source-only release;

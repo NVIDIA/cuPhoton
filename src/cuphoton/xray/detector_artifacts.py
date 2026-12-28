@@ -841,36 +841,41 @@ def build_detector_artifacts_cupy(
                 staging_dir.cleanup()
                 raise
 
-            for array in (
-                freq_all,
-                amp_all,
-                fft_all,
-                fft_freq_all,
-                fit_status,
-            ):
-                array.flush()
+            try:
+                for array in (
+                    freq_all,
+                    amp_all,
+                    fft_all,
+                    fft_freq_all,
+                    fit_status,
+                ):
+                    array.flush()
 
-            if stats.raw_fits < 1:
-                raise RuntimeError(
-                    "detector artifact generation produced no successful "
-                    "row fits"
-                )
-            if stats.failures > max_fit_failures:
-                raise RuntimeError(
-                    "detector artifact generation had "
-                    f"{stats.failures} fit failures; allowed "
-                    f"{max_fit_failures}"
-                )
+                if stats.raw_fits < 1:
+                    raise RuntimeError(
+                        "detector artifact generation produced no successful "
+                        "row fits"
+                    )
+                if stats.failures > max_fit_failures:
+                    raise RuntimeError(
+                        "detector artifact generation had "
+                        f"{stats.failures} fit failures; allowed "
+                        f"{max_fit_failures}"
+                    )
 
-            amp_sum = _write_amp_sum_filtered(
-                output / "amp_all_sum_filtered.npy",
-                load_detector_array(output / "amp_all.npy"),
-                amp_threshold=amp_threshold,
-            )
-            amp_sum.flush()
-            fit_diagnostics_metadata = diagnostics_writer.finalize(
-                source_identity_sha256=_stable_json_hash(input_identity)
-            )
+                amp_sum = _write_amp_sum_filtered(
+                    output / "amp_all_sum_filtered.npy",
+                    load_detector_array(output / "amp_all.npy"),
+                    amp_threshold=amp_threshold,
+                )
+                amp_sum.flush()
+                fit_diagnostics_metadata = diagnostics_writer.finalize(
+                    source_identity_sha256=_stable_json_hash(input_identity)
+                )
+            except BaseException:
+                diagnostics_writer.close()
+                staging_dir.cleanup()
+                raise
 
     elapsed = perf_counter() - start_time
     runtime = (
@@ -992,13 +997,15 @@ def build_detector_artifacts_cupy(
         "config_hash"
     ]
     manifest_path = output / "manifest.json"
-    manifest_path.write_text(
-        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    _publish_detector_artifact_outputs(output, target_output)
-    if staging_dir is not None:
-        staging_dir.cleanup()
+    try:
+        manifest_path.write_text(
+            json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        _publish_detector_artifact_outputs(output, target_output)
+    finally:
+        if staging_dir is not None:
+            staging_dir.cleanup()
     output = target_output
     manifest_path = target_output / "manifest.json"
 
@@ -1148,94 +1155,103 @@ def write_detector_artifact_normalization(
 
     output = Path(output_dir)
     output.parent.mkdir(parents=True, exist_ok=True)
-    staging_dir = tempfile.TemporaryDirectory(
+    with tempfile.TemporaryDirectory(
         prefix=f".{output.name}.tmp-",
         dir=output.parent,
-    )
-    staging = Path(staging_dir.name)
-    cache_path = staging / NORMALIZATION_CACHE_FILE
-    manifest_path = staging / NORMALIZATION_MANIFEST_FILE
-    np.savez(
-        cache_path,
-        delay=delay,
-        on_norm=on_norm,
-        off_norm=off_norm,
-        ratio_minus_one=full_trace["ratio_minus_one"],
-    )
-    runtime = runtime_metadata(
-        backend="numpy",
-        device="cpu",
-        dtype=str(on_norm.dtype),
-    )
-    manifest = {
-        "kind": "xray-detector-artifact-normalization",
-        "manifest_schema_version": DETECTOR_NORMALIZATION_MANIFEST_VERSION,
-        "package_version": runtime["package_version"],
-        "backend": "numpy",
-        "device": runtime["device"],
-        "dtype": runtime["dtype"],
-        "runtime": runtime,
-        "input_identity": input_identity,
-        "normalization_identity": {"kind": "computed-from-input"},
-        "schema": plan.schema,
-        "image_dataset": plan.image_dataset,
-        "delay_dataset": plan.delay_dataset,
-        "normalization_dataset": plan.ipm_pair.normalization,
-        "drop_leading": int(drop_leading),
-        "chunk_frames": int(chunk_frames),
-        "zero_offset": float(zero_offset),
-        "zero_offset_index": int(fit_start),
-        "zero_offset_result": zero_result_payload,
-        "normalization_shift": float(full_trace["normalization_shift"]),
-        "detector_shape": [int(detector_height), int(detector_width)],
-        "frame_count": int(frame_count),
-        "sample_count": int(sample_count),
-        "hdf5_reader": hdf5_reader,
-        "hdf5_reader_runtime": _hdf5_reader_runtime(
-            hdf5_reader=hdf5_reader,
-            h5py=h5py,
-        ),
-        "hdf5_reader_workers": int(hdf5_reader_workers),
-        "arrays": [NORMALIZATION_CACHE_FILE],
-    }
-    manifest["config_hash"] = _stable_json_hash(
-        {
-            key: manifest[key]
-            for key in (
-                "kind",
-                "manifest_schema_version",
-                "package_version",
-                "backend",
-                "dtype",
-                "input_identity",
-                "normalization_identity",
-                "schema",
-                "image_dataset",
-                "delay_dataset",
-                "normalization_dataset",
-                "drop_leading",
-                "chunk_frames",
-                "zero_offset",
-                "zero_offset_index",
-                "normalization_shift",
-                "detector_shape",
-                "frame_count",
-                "sample_count",
-                "hdf5_reader",
-                "hdf5_reader_runtime",
-                "hdf5_reader_workers",
-            )
+    ) as staging_name:
+        staging = Path(staging_name)
+        cache_path = staging / NORMALIZATION_CACHE_FILE
+        manifest_path = staging / NORMALIZATION_MANIFEST_FILE
+        np.savez(
+            cache_path,
+            delay=delay,
+            on_norm=on_norm,
+            off_norm=off_norm,
+            ratio_minus_one=full_trace["ratio_minus_one"],
+        )
+        runtime = runtime_metadata(
+            backend="numpy",
+            device="cpu",
+            dtype=str(on_norm.dtype),
+        )
+        manifest = {
+            "kind": "xray-detector-artifact-normalization",
+            "manifest_schema_version": (
+                DETECTOR_NORMALIZATION_MANIFEST_VERSION
+            ),
+            "package_version": runtime["package_version"],
+            "backend": "numpy",
+            "device": runtime["device"],
+            "dtype": runtime["dtype"],
+            "runtime": runtime,
+            "input_identity": input_identity,
+            "normalization_identity": {"kind": "computed-from-input"},
+            "schema": plan.schema,
+            "image_dataset": plan.image_dataset,
+            "delay_dataset": plan.delay_dataset,
+            "normalization_dataset": plan.ipm_pair.normalization,
+            "drop_leading": int(drop_leading),
+            "chunk_frames": int(chunk_frames),
+            "zero_offset": float(zero_offset),
+            "zero_offset_index": int(fit_start),
+            "zero_offset_result": zero_result_payload,
+            "normalization_shift": float(full_trace["normalization_shift"]),
+            "detector_shape": [int(detector_height), int(detector_width)],
+            "frame_count": int(frame_count),
+            "sample_count": int(sample_count),
+            "hdf5_reader": hdf5_reader,
+            "hdf5_reader_runtime": _hdf5_reader_runtime(
+                hdf5_reader=hdf5_reader,
+                h5py=h5py,
+            ),
+            "hdf5_reader_workers": int(hdf5_reader_workers),
+            "arrays": [NORMALIZATION_CACHE_FILE],
         }
-    )
-    manifest_path.write_text(
-        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    output.mkdir(parents=True, exist_ok=True)
-    for name in (NORMALIZATION_CACHE_FILE, NORMALIZATION_MANIFEST_FILE):
-        (output / name).unlink(missing_ok=True)
-        shutil.move(str(staging / name), str(output / name))
-    staging_dir.cleanup()
+        manifest["config_hash"] = _stable_json_hash(
+            {
+                key: manifest[key]
+                for key in (
+                    "kind",
+                    "manifest_schema_version",
+                    "package_version",
+                    "backend",
+                    "dtype",
+                    "input_identity",
+                    "normalization_identity",
+                    "schema",
+                    "image_dataset",
+                    "delay_dataset",
+                    "normalization_dataset",
+                    "drop_leading",
+                    "chunk_frames",
+                    "zero_offset",
+                    "zero_offset_index",
+                    "normalization_shift",
+                    "detector_shape",
+                    "frame_count",
+                    "sample_count",
+                    "hdf5_reader",
+                    "hdf5_reader_runtime",
+                    "hdf5_reader_workers",
+                )
+            }
+        )
+        manifest_path.write_text(
+            json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        _publish_owned_files(
+            staging,
+            output,
+            owned_names=(
+                NORMALIZATION_CACHE_FILE,
+                NORMALIZATION_MANIFEST_FILE,
+            ),
+            install_names=(
+                NORMALIZATION_CACHE_FILE,
+                NORMALIZATION_MANIFEST_FILE,
+            ),
+        )
 
     elapsed = perf_counter() - start_time
     return DetectorNormalizationResult(
@@ -1287,182 +1303,196 @@ def merge_detector_artifact_shards(
         prefix=f".{target_output.name}.tmp-",
         dir=target_output.parent,
     )
-    output = Path(staging_dir.name)
-    x_edges = None
-    if first.get("artifact_layout", "dense") == "tile-rows":
-        boundaries = [0]
-        for shard in shards:
-            _shape, edges = read_spectral_layout(shard["path"])
-            boundaries.extend((edges[1:] + boundaries[-1]).tolist())
-        x_edges = np.asarray(boundaries, dtype=np.int64)
-    arrays = {
-        **create_detector_spectra(output, shape, x_edges=x_edges),
-        "amp_all_sum_filtered": _open_output_array(
-            output / "amp_all_sum_filtered.npy",
-            (global_height, global_width),
-        ),
-        FIT_STATUS_FILE: _open_output_array(
-            output / FIT_STATUS_FILE,
-            (global_height, global_width),
-            dtype=np.uint8,
-        ),
-    }
-    _zero_output_arrays(*arrays.values())
+    try:
+        output = Path(staging_dir.name)
+        x_edges = None
+        if first.get("artifact_layout", "dense") == "tile-rows":
+            boundaries = [0]
+            for shard in shards:
+                _shape, edges = read_spectral_layout(shard["path"])
+                boundaries.extend((edges[1:] + boundaries[-1]).tolist())
+            x_edges = np.asarray(boundaries, dtype=np.int64)
+        arrays = {
+            **create_detector_spectra(output, shape, x_edges=x_edges),
+            "amp_all_sum_filtered": _open_output_array(
+                output / "amp_all_sum_filtered.npy",
+                (global_height, global_width),
+            ),
+            FIT_STATUS_FILE: _open_output_array(
+                output / FIT_STATUS_FILE,
+                (global_height, global_width),
+                dtype=np.uint8,
+            ),
+        }
+        _zero_output_arrays(*arrays.values())
 
-    origin_x, _origin_y = global_roi_lower
-    spectral_offset = 0
-    for shard in shards:
-        manifest = shard["manifest"]
-        shard_path = shard["path"]
-        shard_x = int(manifest["roi_lower"][0])
-        shard_width = int(manifest["roi_dim"][0])
-        output_x = slice(shard_x - origin_x, shard_x - origin_x + shard_width)
-        for name in ("freq_all", "amp_all", "fft_all", "fft_freq_all"):
-            source = load_detector_array(shard_path / f"{name}.npy")
-            spectral_x = output_x
-            if isinstance(source, TileRowArray):
-                source = source.values
-                spectral_x = slice(
-                    spectral_offset, spectral_offset + source.shape[1]
-                )
-            target = arrays[name]
+        origin_x, _origin_y = global_roi_lower
+        spectral_offset = 0
+        for shard in shards:
+            manifest = shard["manifest"]
+            shard_path = shard["path"]
+            shard_x = int(manifest["roi_lower"][0])
+            shard_width = int(manifest["roi_dim"][0])
+            output_x = slice(
+                shard_x - origin_x, shard_x - origin_x + shard_width
+            )
+            for name in ("freq_all", "amp_all", "fft_all", "fft_freq_all"):
+                source = load_detector_array(shard_path / f"{name}.npy")
+                spectral_x = output_x
+                if isinstance(source, TileRowArray):
+                    source = source.values
+                    spectral_x = slice(
+                        spectral_offset, spectral_offset + source.shape[1]
+                    )
+                target = arrays[name]
+                for start in range(0, global_height, chunk_rows):
+                    stop = min(global_height, start + chunk_rows)
+                    target[start:stop, spectral_x, :] = source[
+                        start:stop, :, :
+                    ]
+            spectral_offset += source.shape[1]
+            source_2d = np.load(
+                shard_path / "amp_all_sum_filtered.npy",
+                mmap_mode="r",
+            )
+            status_source = np.load(
+                shard_path / FIT_STATUS_FILE,
+                mmap_mode="r",
+            )
             for start in range(0, global_height, chunk_rows):
                 stop = min(global_height, start + chunk_rows)
-                target[start:stop, spectral_x, :] = source[start:stop, :, :]
-        spectral_offset += source.shape[1]
-        source_2d = np.load(
-            shard_path / "amp_all_sum_filtered.npy",
-            mmap_mode="r",
-        )
-        status_source = np.load(
-            shard_path / FIT_STATUS_FILE,
-            mmap_mode="r",
-        )
-        for start in range(0, global_height, chunk_rows):
-            stop = min(global_height, start + chunk_rows)
-            arrays["amp_all_sum_filtered"][start:stop, output_x] = source_2d[
-                start:stop, :
-            ]
-            arrays[FIT_STATUS_FILE][start:stop, output_x] = status_source[
-                start:stop, :
-            ]
+                arrays["amp_all_sum_filtered"][start:stop, output_x] = (
+                    source_2d[start:stop, :]
+                )
+                arrays[FIT_STATUS_FILE][start:stop, output_x] = status_source[
+                    start:stop, :
+                ]
 
-    for array in arrays.values():
-        array.flush()
+        for array in arrays.values():
+            array.flush()
 
-    fit_diagnostics_metadata = None
-    if int(first.get("manifest_schema_version", 1)) >= 2:
-        fit_diagnostics_metadata = _merge_fit_diagnostic_shards(
-            shards=shards,
-            output=output,
-            input_identity=first["input_identity"],
-        )
+        fit_diagnostics_metadata = None
+        if int(first.get("manifest_schema_version", 1)) >= 2:
+            fit_diagnostics_metadata = _merge_fit_diagnostic_shards(
+                shards=shards,
+                output=output,
+                input_identity=first["input_identity"],
+            )
 
-    shard_elapsed = float(
-        sum(float(item["manifest"].get("elapsed_s", 0.0)) for item in shards)
-    )
-    merge_elapsed = perf_counter() - start_time
-    manifest = dict(first)
-    manifest.update(
-        {
-            "artifact_role": "merged-shards",
-            "roi_lower": [int(global_roi_lower[0]), int(global_roi_lower[1])],
-            "roi_dim": [int(global_width), int(global_height)],
-            "output_shape": [int(value) for value in shape],
-            "processed_tiles": int(
-                sum(
-                    int(item["manifest"].get("processed_tiles", 0))
-                    for item in shards
-                )
-            ),
-            "batched_tiles": int(
-                sum(
-                    int(item["manifest"].get("batched_tiles", 0))
-                    for item in shards
-                )
-            ),
-            "raw_fits": int(
-                sum(
-                    int(item["manifest"].get("raw_fits", 0))
-                    for item in shards
-                )
-            ),
-            "failures": int(
-                sum(
-                    int(item["manifest"].get("failures", 0))
-                    for item in shards
-                )
-            ),
-            "skipped_fits": int(
-                sum(
-                    int(item["manifest"].get("skipped_fits", 0))
-                    for item in shards
-                )
-            ),
-            "filtered_fits": int(
-                sum(
-                    int(item["manifest"].get("filtered_fits", 0))
-                    for item in shards
-                )
-            ),
-            "elapsed_s": float(shard_elapsed),
-            "merge_elapsed_s": float(merge_elapsed),
-            "shard": None,
-            "merged_from_shards": [
-                {
-                    "label": (
-                        f"shard-{int(item['manifest']['shard']['index']):04d}"
-                    ),
-                    "source_path_sha256": sha256(
-                        str(item["path"].resolve()).encode("utf-8")
-                    ).hexdigest(),
-                    "manifest_sha256": sha256(
-                        (item["path"] / "manifest.json").read_bytes()
-                    ).hexdigest(),
-                    "index": int(item["manifest"]["shard"]["index"]),
-                    "roi_lower": item["manifest"]["roi_lower"],
-                    "roi_dim": item["manifest"]["roi_dim"],
-                    "elapsed_s": float(
-                        item["manifest"].get("elapsed_s", 0.0)
-                    ),
-                }
+        shard_elapsed = float(
+            sum(
+                float(item["manifest"].get("elapsed_s", 0.0))
                 for item in shards
-            ],
-            "shard_runtimes": [
-                {
-                    "index": int(item["manifest"]["shard"]["index"]),
-                    "runtime": item["manifest"].get("runtime"),
-                }
-                for item in shards
-            ],
-            "shard_count": int(len(shards)),
-        }
-    )
-    if x_edges is not None:
-        manifest["spectral_layout"] = SPECTRAL_LAYOUT_FILE
-        manifest["arrays"] = [
-            spectral_path(Path(f"{name}.npy"), "tile-rows").name
-            if name in SPECTRAL_ARRAYS
-            else f"{name}.npy"
-            for name in DETECTOR_ARRAYS
-        ] + [FIT_STATUS_FILE]
-    if fit_diagnostics_metadata is not None:
-        manifest["fit_diagnostics"] = fit_diagnostics_metadata
-    manifest["resume_identity"] = detector_artifact_resume_identity(manifest)
-    manifest["config_hash"] = _detector_artifact_config_hash(manifest)
-    if fit_diagnostics_metadata is not None:
-        manifest["fit_diagnostics"]["artifact_resume_identity"] = manifest[
-            "resume_identity"
-        ]
-        manifest["fit_diagnostics"]["artifact_config_hash"] = manifest[
-            "config_hash"
-        ]
-    (output / "manifest.json").write_text(
-        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    _publish_detector_artifact_outputs(output, target_output)
-    staging_dir.cleanup()
+            )
+        )
+        merge_elapsed = perf_counter() - start_time
+        manifest = dict(first)
+        manifest.update(
+            {
+                "artifact_role": "merged-shards",
+                "roi_lower": [
+                    int(global_roi_lower[0]),
+                    int(global_roi_lower[1]),
+                ],
+                "roi_dim": [int(global_width), int(global_height)],
+                "output_shape": [int(value) for value in shape],
+                "processed_tiles": int(
+                    sum(
+                        int(item["manifest"].get("processed_tiles", 0))
+                        for item in shards
+                    )
+                ),
+                "batched_tiles": int(
+                    sum(
+                        int(item["manifest"].get("batched_tiles", 0))
+                        for item in shards
+                    )
+                ),
+                "raw_fits": int(
+                    sum(
+                        int(item["manifest"].get("raw_fits", 0))
+                        for item in shards
+                    )
+                ),
+                "failures": int(
+                    sum(
+                        int(item["manifest"].get("failures", 0))
+                        for item in shards
+                    )
+                ),
+                "skipped_fits": int(
+                    sum(
+                        int(item["manifest"].get("skipped_fits", 0))
+                        for item in shards
+                    )
+                ),
+                "filtered_fits": int(
+                    sum(
+                        int(item["manifest"].get("filtered_fits", 0))
+                        for item in shards
+                    )
+                ),
+                "elapsed_s": float(shard_elapsed),
+                "merge_elapsed_s": float(merge_elapsed),
+                "shard": None,
+                "merged_from_shards": [
+                    {
+                        "label": (
+                            f"shard-{int(item['manifest']['shard']['index']):04d}"
+                        ),
+                        "source_path_sha256": sha256(
+                            str(item["path"].resolve()).encode("utf-8")
+                        ).hexdigest(),
+                        "manifest_sha256": sha256(
+                            (item["path"] / "manifest.json").read_bytes()
+                        ).hexdigest(),
+                        "index": int(item["manifest"]["shard"]["index"]),
+                        "roi_lower": item["manifest"]["roi_lower"],
+                        "roi_dim": item["manifest"]["roi_dim"],
+                        "elapsed_s": float(
+                            item["manifest"].get("elapsed_s", 0.0)
+                        ),
+                    }
+                    for item in shards
+                ],
+                "shard_runtimes": [
+                    {
+                        "index": int(item["manifest"]["shard"]["index"]),
+                        "runtime": item["manifest"].get("runtime"),
+                    }
+                    for item in shards
+                ],
+                "shard_count": int(len(shards)),
+            }
+        )
+        if x_edges is not None:
+            manifest["spectral_layout"] = SPECTRAL_LAYOUT_FILE
+            manifest["arrays"] = [
+                spectral_path(Path(f"{name}.npy"), "tile-rows").name
+                if name in SPECTRAL_ARRAYS
+                else f"{name}.npy"
+                for name in DETECTOR_ARRAYS
+            ] + [FIT_STATUS_FILE]
+        if fit_diagnostics_metadata is not None:
+            manifest["fit_diagnostics"] = fit_diagnostics_metadata
+        manifest["resume_identity"] = detector_artifact_resume_identity(
+            manifest
+        )
+        manifest["config_hash"] = _detector_artifact_config_hash(manifest)
+        if fit_diagnostics_metadata is not None:
+            manifest["fit_diagnostics"]["artifact_resume_identity"] = (
+                manifest["resume_identity"]
+            )
+            manifest["fit_diagnostics"]["artifact_config_hash"] = manifest[
+                "config_hash"
+            ]
+        (output / "manifest.json").write_text(
+            json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        _publish_detector_artifact_outputs(output, target_output)
+    finally:
+        staging_dir.cleanup()
 
     return DetectorArtifactMergeResult(
         output_dir=target_output,
@@ -3864,17 +3894,23 @@ def _file_content_hash(path: Path, *, size: int) -> tuple[str, str]:
     return "sampled", digest.hexdigest()
 
 
+def _owned_detector_artifact_names() -> tuple[str, ...]:
+    return (
+        *(f"{name}.npy" for name in DETECTOR_ARRAYS),
+        *(
+            spectral_path(Path(f"{name}.npy"), "tile-rows").name
+            for name in SPECTRAL_ARRAYS
+        ),
+        SPECTRAL_LAYOUT_FILE,
+        FIT_STATUS_FILE,
+        FIT_DIAGNOSTICS_FILE,
+        "manifest.json",
+    )
+
+
 def _clear_detector_artifact_outputs(output: Path) -> None:
-    for name in DETECTOR_ARRAYS:
-        (output / f"{name}.npy").unlink(missing_ok=True)
-    for name in SPECTRAL_ARRAYS:
-        spectral_path(output / f"{name}.npy", "tile-rows").unlink(
-            missing_ok=True
-        )
-    (output / SPECTRAL_LAYOUT_FILE).unlink(missing_ok=True)
-    (output / FIT_STATUS_FILE).unlink(missing_ok=True)
-    (output / FIT_DIAGNOSTICS_FILE).unlink(missing_ok=True)
-    (output / "manifest.json").unlink(missing_ok=True)
+    for name in _owned_detector_artifact_names():
+        (output / name).unlink(missing_ok=True)
 
 
 def _zero_excluded_signal_rows(
@@ -3891,23 +3927,82 @@ def _zero_excluded_signal_rows(
         signal[:, mask] = 0.0
 
 
-def _publish_detector_artifact_outputs(source: Path, target: Path) -> None:
+def _publish_owned_files(
+    source: Path,
+    target: Path,
+    *,
+    owned_names: tuple[str, ...],
+    install_names: tuple[str, ...],
+) -> None:
+    for name in install_names:
+        source_path = source / name
+        if not source_path.exists():
+            raise FileNotFoundError(
+                2, "No such file or directory", str(source_path)
+            )
     target.mkdir(parents=True, exist_ok=True)
-    _clear_detector_artifact_outputs(target)
+    for name in owned_names:
+        existing = target / name
+        if existing.is_dir() and not existing.is_symlink():
+            raise IsADirectoryError(
+                f"expected file path, found directory: {existing}"
+            )
+
+    backup_dir = Path(
+        tempfile.mkdtemp(
+            prefix=f".{target.name}.backup-",
+            dir=target.parent,
+        )
+    )
+    backed_up: list[str] = []
+    installed: list[str] = []
+    try:
+        for name in owned_names:
+            existing = target / name
+            if existing.exists() or existing.is_symlink():
+                shutil.move(str(existing), str(backup_dir / name))
+                backed_up.append(name)
+        for name in install_names:
+            shutil.move(str(source / name), str(target / name))
+            installed.append(name)
+    except BaseException:
+        rollback_failed = False
+        for name in reversed(installed):
+            try:
+                (target / name).unlink(missing_ok=True)
+            except BaseException:
+                rollback_failed = True
+        for name in reversed(backed_up):
+            try:
+                shutil.move(str(backup_dir / name), str(target / name))
+            except BaseException:
+                rollback_failed = True
+        if not rollback_failed:
+            shutil.rmtree(backup_dir, ignore_errors=True)
+        raise
+    shutil.rmtree(backup_dir, ignore_errors=True)
+
+
+def _publish_detector_artifact_outputs(source: Path, target: Path) -> None:
+    install_names: list[str] = []
     for name in DETECTOR_ARRAYS:
         source_path = source / f"{name}.npy"
         if name in SPECTRAL_ARRAYS and not source_path.exists():
             source_path = spectral_path(source_path, "tile-rows")
-        shutil.move(str(source_path), str(target / source_path.name))
-    layout_path = source / SPECTRAL_LAYOUT_FILE
-    if layout_path.exists():
-        shutil.move(str(layout_path), str(target / SPECTRAL_LAYOUT_FILE))
-    shutil.move(str(source / FIT_STATUS_FILE), str(target / FIT_STATUS_FILE))
-    diagnostics_path = source / FIT_DIAGNOSTICS_FILE
-    if diagnostics_path.exists():
-        shutil.move(str(diagnostics_path), str(target / FIT_DIAGNOSTICS_FILE))
+        install_names.append(source_path.name)
+    if (source / SPECTRAL_LAYOUT_FILE).exists():
+        install_names.append(SPECTRAL_LAYOUT_FILE)
+    install_names.append(FIT_STATUS_FILE)
+    if (source / FIT_DIAGNOSTICS_FILE).exists():
+        install_names.append(FIT_DIAGNOSTICS_FILE)
     # The manifest is the completeness marker and is published last.
-    shutil.move(str(source / "manifest.json"), str(target / "manifest.json"))
+    install_names.append("manifest.json")
+    _publish_owned_files(
+        source,
+        target,
+        owned_names=_owned_detector_artifact_names(),
+        install_names=tuple(install_names),
+    )
 
 
 def _write_npz_atomic(path: Path, arrays: dict[str, np.ndarray]) -> None:
