@@ -16,6 +16,7 @@ from __future__ import annotations
 import operator
 
 import cupy as cp
+import numpy as np
 
 # Register window of the fused Lanczos kernels; the 2a footprint reaches it
 # at lanczos_a=8 and the 2a+1 footprint at lanczos_a=7.
@@ -25,10 +26,10 @@ _MAX_LANCZOS_WINDOW = 16
 def _validate_lanczos_window(
     lanczos_a: int,
     two_a_footprint: bool,
-) -> int:
+) -> tuple[int, bool]:
     """Validate that a Lanczos radius fits inside the 16-tap window."""
 
-    if isinstance(lanczos_a, bool):
+    if isinstance(lanczos_a, (bool, np.bool_)):
         raise ValueError(
             f"lanczos_a must be an integer, got bool ({lanczos_a!r})"
         )
@@ -39,19 +40,20 @@ def _validate_lanczos_window(
             f"lanczos_a must be an integer, got {lanczos_a!r}"
         ) from exc
 
-    if not isinstance(two_a_footprint, bool):
+    if not isinstance(two_a_footprint, (bool, np.bool_)):
         raise ValueError(
             f"two_a_footprint must be a bool, got {two_a_footprint!r}"
         )
+    two_a = bool(two_a_footprint)
 
-    largest_a = (_MAX_LANCZOS_WINDOW - (0 if two_a_footprint else 1)) // 2
+    largest_a = (_MAX_LANCZOS_WINDOW - (0 if two_a else 1)) // 2
     if not 1 <= radius <= largest_a:
         raise ValueError(
             f"lanczos_a must be between 1 and {largest_a} for "
-            f"two_a_footprint={two_a_footprint} (fused kernel window of "
+            f"two_a_footprint={two_a} (fused kernel window of "
             f"{_MAX_LANCZOS_WINDOW} taps), got {radius}"
         )
-    return radius
+    return radius, two_a
 
 
 def _validate_2d_nonempty_array(
@@ -543,7 +545,9 @@ def sample_lanczos_cupy(
 
     height, width = _validate_2d_nonempty_array(source, "source")
     hout, wout = _validate_mapping_planes(x, y)
-    radius = _validate_lanczos_window(a, two_a_footprint)
+    radius, two_a = _validate_lanczos_window(a, two_a_footprint)
+    if hout == 0 or wout == 0:
+        return cp.empty((hout, wout), dtype=cp.float64)
 
     src64 = cp.ascontiguousarray(
         source.astype(cp.float64, copy=False)
@@ -558,7 +562,7 @@ def sample_lanczos_cupy(
         xf,
         yf,
         radius,
-        1 if two_a_footprint else 0,
+        1 if two_a else 0,
         eps,
     )
     return out64.reshape(hout, wout)
@@ -671,13 +675,16 @@ def sample_bilinear_cupy(
 ) -> cp.ndarray:
     height, width = _validate_2d_nonempty_array(source, "source")
     _validate_mapping_planes(x, y)
-    x0 = cp.floor(x).astype(cp.int64)
-    y0 = cp.floor(y).astype(cp.int64)
+    finite = cp.isfinite(x) & cp.isfinite(y)
+    safe_x = cp.where(finite, x, 0.0)
+    safe_y = cp.where(finite, y, 0.0)
+    x0 = cp.floor(safe_x).astype(cp.int64)
+    y0 = cp.floor(safe_y).astype(cp.int64)
     x1 = x0 + 1
     y1 = y0 + 1
 
-    fx = x - x0
-    fy = y - y0
+    fx = safe_x - x0
+    fy = safe_y - y0
     w00 = (1.0 - fx) * (1.0 - fy)
     w10 = fx * (1.0 - fy)
     w01 = (1.0 - fx) * fy
@@ -709,7 +716,7 @@ def sample_bilinear_cupy(
     ):
         value += weight * cp.where(weight != 0.0, sample, 0.0)
     out = cp.full_like(value, fill_value, dtype=cp.float64)
-    safe = norm > eps
+    safe = finite & (norm > eps)
     out = cp.where(safe, value / cp.where(safe, norm, 1.0), out)
     return out
 
@@ -838,10 +845,10 @@ _PAIR_PARAMS = r"""
     float64 eps
 """
 
-# Invalid pixels take the fills; valid pixels scale the image by the
-# relative area and the variance by its square.
+# Invalid or non-finite pixels take the fills; valid finite pixels scale the
+# image by the relative area and the variance by its square.
 _PAIR_FINISH = r"""
-    if (valid && area_scaling) {
+    if (valid && isfinite(x) && isfinite(y) && area_scaling) {
         value *= area;
         variance *= area * area;
     }
@@ -961,15 +968,25 @@ def reproject_with_variance_cupy(
     the semantics of :func:`cuphoton.xrep.reproject_masked_array`.
     """
 
-    if source.ndim != 2 or source_variance.shape != source.shape:
+    source_shape = _validate_2d_nonempty_array(source, "source")
+    variance_shape = _validate_2d_nonempty_array(
+        source_variance, "source_variance"
+    )
+    if variance_shape != source_shape:
         raise ValueError("source and variance must be matching 2D arrays")
-    height, width = _validate_2d_nonempty_array(source, "source")
-    _validate_mapping_planes(x, y, valid, area)
+    height, width = source_shape
+    hout, wout = _validate_mapping_planes(x, y, valid, area)
     if interpolation not in {"bilinear", "lanczos3"}:
         raise ValueError("interpolation must be 'bilinear' or 'lanczos3'")
     radius = 3
+    two_a = True
     if interpolation == "lanczos3":
-        radius = _validate_lanczos_window(lanczos_a, two_a_footprint)
+        radius, two_a = _validate_lanczos_window(lanczos_a, two_a_footprint)
+    if hout == 0 or wout == 0:
+        return (
+            cp.empty((hout, wout), dtype=cp.float64),
+            cp.empty((hout, wout), dtype=cp.float64),
+        )
     args = (
         cp.ascontiguousarray(source, dtype=cp.float64).ravel(),
         cp.ascontiguousarray(source_variance, dtype=cp.float64).ravel(),
@@ -986,9 +1003,9 @@ def reproject_with_variance_cupy(
     )
     if interpolation == "bilinear":
         return _bilinear_pair_elem(*args)
-    if lanczos3_specialized:
+    if lanczos3_specialized and radius == 3 and two_a:
         return _lanczos3_pair_elem(*args)
-    return _lanczos_pair_elem(*args, radius, int(two_a_footprint))
+    return _lanczos_pair_elem(*args, radius, int(two_a))
 
 
 # ------------------------------------------------------------------------- #
@@ -1010,8 +1027,9 @@ def propagate_mask_or_cupy(
     if interpolation not in {"bilinear", "lanczos3"}:
         raise ValueError("interpolation must be 'bilinear' or 'lanczos3'")
     radius = 3
+    two_a = True
     if interpolation == "lanczos3":
-        radius = _validate_lanczos_window(lanczos_a, two_a_footprint)
+        radius, two_a = _validate_lanczos_window(lanczos_a, two_a_footprint)
 
     finite = cp.isfinite(x) & cp.isfinite(y)
     safe_x = cp.where(finite, x, 0.0)
@@ -1027,8 +1045,8 @@ def propagate_mask_or_cupy(
         x_contributors = ((0, (1.0 - fx) != 0.0), (1, fx != 0.0))
         y_contributors = ((0, (1.0 - fy) != 0.0), (1, fy != 0.0))
     else:
-        start = -(radius - 1) if two_a_footprint else -radius
-        window = 2 * radius if two_a_footprint else 2 * radius + 1
+        start = -(radius - 1) if two_a else -radius
+        window = 2 * radius if two_a else 2 * radius + 1
         x_contributors = tuple(
             (
                 offset,

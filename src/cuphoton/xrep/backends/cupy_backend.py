@@ -81,8 +81,6 @@ class CupyBackend:
 
         from ._cupy_kernels import (
             _validate_2d_nonempty_array,
-            _validate_lanczos_window,
-            _validate_mapping_planes,
             propagate_mask_or_cupy_raw,
             reproject_lanczos3_cupy_raw,
             reproject_with_variance_cupy,
@@ -90,13 +88,12 @@ class CupyBackend:
             sample_lanczos_cupy,
         )
 
-        source_shape = _validate_2d_nonempty_array(source, "source")
-        if spec.interpolation not in {"bilinear", "lanczos3"}:
-            raise ValueError("interpolation must be 'bilinear' or 'lanczos3'")
-        lanczos_a = (
-            _validate_lanczos_window(spec.lanczos_a, spec.two_a_footprint)
-            if spec.interpolation == "lanczos3"
-            else spec.lanczos_a
+        source_shape, lanczos_a, two_a = _validate_reproject_inputs(
+            source,
+            "source",
+            prepared,
+            spec,
+            require_valid_area=True,
         )
         if source_mask is not None:
             mask_shape = _validate_2d_nonempty_array(
@@ -117,9 +114,8 @@ class CupyBackend:
         src = cp.asarray(source, dtype=cp.float64)
         x = cp.asarray(prepared.x_local, dtype=cp.float64)
         y = cp.asarray(prepared.y_local, dtype=cp.float64)
-        valid = cp.asarray(prepared.valid)
+        valid = cp.asarray(prepared.valid, dtype=cp.bool_)
         area = cp.asarray(prepared.relative_area, dtype=cp.float64)
-        _validate_mapping_planes(x, y, valid, area)
 
         lanczos_kernel = _resolve_lanczos_kernel(spec)
 
@@ -134,7 +130,7 @@ class CupyBackend:
                 area,
                 interpolation=spec.interpolation,
                 lanczos_a=lanczos_a,
-                two_a_footprint=spec.two_a_footprint,
+                two_a_footprint=two_a,
                 lanczos3_specialized=lanczos_kernel == "raw",
                 area_scaling=spec.area_scaling,
                 fill_value=spec.fill_value,
@@ -160,7 +156,7 @@ class CupyBackend:
                 x,
                 y,
                 a=lanczos_a,
-                two_a_footprint=spec.two_a_footprint,
+                two_a_footprint=two_a,
             )
 
         if source_variance is None and lanczos_kernel != "raw":
@@ -216,24 +212,17 @@ class CupyBackend:
 
         import cupy as cp
 
-        from ._cupy_kernels import (
-            _validate_2d_nonempty_array,
-            _validate_lanczos_window,
-            _validate_mapping_planes,
-            propagate_mask_or_cupy,
-        )
+        from ._cupy_kernels import propagate_mask_or_cupy
 
-        _validate_2d_nonempty_array(source_mask, "source_mask")
-        if spec.interpolation not in {"bilinear", "lanczos3"}:
-            raise ValueError("interpolation must be 'bilinear' or 'lanczos3'")
-        lanczos_a = (
-            _validate_lanczos_window(spec.lanczos_a, spec.two_a_footprint)
-            if spec.interpolation == "lanczos3"
-            else spec.lanczos_a
+        _, lanczos_a, two_a = _validate_reproject_inputs(
+            source_mask,
+            "source_mask",
+            prepared,
+            spec,
+            require_valid_area=False,
         )
         x = cp.asarray(prepared.x_local, dtype=cp.float64)
         y = cp.asarray(prepared.y_local, dtype=cp.float64)
-        _validate_mapping_planes(x, y)
 
         mask = propagate_mask_or_cupy(
             cp.asarray(source_mask),
@@ -241,7 +230,7 @@ class CupyBackend:
             y,
             interpolation=spec.interpolation,
             lanczos_a=lanczos_a,
-            two_a_footprint=spec.two_a_footprint,
+            two_a_footprint=two_a,
             invalid_mask_value=spec.invalid_mask_value,
         )
         return cp.asnumpy(mask)
@@ -258,20 +247,14 @@ class CupyBackend:
 
         import cupy as cp
 
-        from ._cupy_kernels import (
-            _validate_2d_nonempty_array,
-            _validate_lanczos_window,
-            _validate_mapping_planes,
-            reproject_with_variance_cupy,
-        )
+        from ._cupy_kernels import reproject_with_variance_cupy
 
-        _validate_2d_nonempty_array(source_variance, "variance")
-        if spec.interpolation not in {"bilinear", "lanczos3"}:
-            raise ValueError("interpolation must be 'bilinear' or 'lanczos3'")
-        lanczos_a = (
-            _validate_lanczos_window(spec.lanczos_a, spec.two_a_footprint)
-            if spec.interpolation == "lanczos3"
-            else spec.lanczos_a
+        _, lanczos_a, two_a = _validate_reproject_inputs(
+            source_variance,
+            "variance",
+            prepared,
+            spec,
+            require_valid_area=True,
         )
 
         # The image half of the fused kernel is discarded; it takes the
@@ -279,9 +262,8 @@ class CupyBackend:
         variance = cp.asarray(source_variance, dtype=cp.float64)
         x = cp.asarray(prepared.x_local, dtype=cp.float64)
         y = cp.asarray(prepared.y_local, dtype=cp.float64)
-        valid = cp.asarray(prepared.valid)
+        valid = cp.asarray(prepared.valid, dtype=cp.bool_)
         area = cp.asarray(prepared.relative_area, dtype=cp.float64)
-        _validate_mapping_planes(x, y, valid, area)
         _, sampled = reproject_with_variance_cupy(
             variance,
             variance,
@@ -291,13 +273,48 @@ class CupyBackend:
             area,
             interpolation=spec.interpolation,
             lanczos_a=lanczos_a,
-            two_a_footprint=spec.two_a_footprint,
+            two_a_footprint=two_a,
             lanczos3_specialized=_resolve_lanczos_kernel(spec) == "raw",
             area_scaling=spec.area_scaling,
             fill_value=spec.fill_value,
             variance_fill_value=variance_fill_value,
         )
         return cp.asnumpy(sampled)
+
+
+def _validate_reproject_inputs(
+    primary,
+    primary_name: str,
+    prepared: PreparedReprojection,
+    spec: ReprojectionSpec,
+    *,
+    require_valid_area: bool,
+) -> tuple[tuple[int, int], int, bool]:
+    """Validate primary plane, spec, and prepared planes before GPU upload."""
+
+    from ._cupy_kernels import (
+        _validate_2d_nonempty_array,
+        _validate_lanczos_window,
+        _validate_mapping_planes,
+    )
+
+    primary_shape = _validate_2d_nonempty_array(primary, primary_name)
+    if spec.interpolation not in {"bilinear", "lanczos3"}:
+        raise ValueError("interpolation must be 'bilinear' or 'lanczos3'")
+    if spec.interpolation == "lanczos3":
+        lanczos_a, two_a = _validate_lanczos_window(
+            spec.lanczos_a, spec.two_a_footprint
+        )
+    else:
+        lanczos_a = spec.lanczos_a
+        two_a = bool(spec.two_a_footprint)
+    _validate_mapping_planes(
+        prepared.x_local,
+        prepared.y_local,
+        prepared.valid if require_valid_area else None,
+        prepared.relative_area if require_valid_area else None,
+    )
+    return primary_shape, lanczos_a, two_a
 
 
 @functools.cache
