@@ -27,7 +27,6 @@ from cuphoton.xray.detector_artifacts import (
     FIT_STATUS_UNPROCESSED,
     NORMALIZATION_CACHE_FILE,
     NORMALIZATION_MANIFEST_FILE,
-    _clear_detector_artifact_outputs,
     _detector_artifact_config_hash,
     _ensure_cuda_device,
     _fit_detector_row,
@@ -37,6 +36,7 @@ from cuphoton.xray.detector_artifacts import (
     _full_detector_trace,
     _integrate_cupy,
     _load_tile_signal,
+    _owned_detector_artifact_names,
     _publish_detector_artifact_outputs,
     _row_halo_bounds,
     _stable_json_hash,
@@ -413,55 +413,43 @@ def test_detector_artifact_completeness_requires_v2_diagnostic_sidecar(
     assert detector_artifact_complete(tmp_path) is True
 
 
-def test_clear_detector_artifact_outputs_removes_known_files(tmp_path):
+def test_owned_detector_artifact_names_starts_with_manifest():
+    owned = _owned_detector_artifact_names()
+    assert owned[0] == "manifest.json"
     for name in DETECTOR_ARRAYS:
-        (tmp_path / f"{name}.npy").write_bytes(b"old")
-    (tmp_path / FIT_STATUS_FILE).write_bytes(b"old")
-    (tmp_path / FIT_DIAGNOSTICS_FILE).write_bytes(b"old")
-    (tmp_path / "manifest.json").write_text("old", encoding="utf-8")
-    (tmp_path / "compare-reference.json").write_text("keep", encoding="utf-8")
-
-    _clear_detector_artifact_outputs(tmp_path)
-
-    for name in DETECTOR_ARRAYS:
-        assert not (tmp_path / f"{name}.npy").exists()
-    assert not (tmp_path / FIT_STATUS_FILE).exists()
-    assert not (tmp_path / FIT_DIAGNOSTICS_FILE).exists()
-    assert not (tmp_path / "manifest.json").exists()
-    assert (tmp_path / "compare-reference.json").exists()
+        assert f"{name}.npy" in owned
+    assert SPECTRAL_LAYOUT_FILE in owned
+    assert FIT_STATUS_FILE in owned
+    assert FIT_DIAGNOSTICS_FILE in owned
 
 
 def test_publish_detector_artifact_outputs_replaces_known_files(tmp_path):
     source = tmp_path / "source"
     target = tmp_path / "target"
-    source.mkdir()
-    target.mkdir()
-
-    for name in DETECTOR_ARRAYS:
-        np.save(source / f"{name}.npy", np.full((1,), 2.0))
-        np.save(target / f"{name}.npy", np.full((1,), 1.0))
-    np.save(
-        source / FIT_STATUS_FILE,
-        np.array([FIT_STATUS_OK], dtype=np.uint8),
+    _write_publish_generation(
+        target,
+        fill=1.0,
+        manifest_text="old",
+        diagnostics=b"old diagnostics",
+        status=FIT_STATUS_UNPROCESSED,
     )
-    np.save(
-        target / FIT_STATUS_FILE,
-        np.array([FIT_STATUS_UNPROCESSED], dtype=np.uint8),
+    _write_publish_generation(
+        source,
+        fill=2.0,
+        manifest_text="new",
+        diagnostics=b"new diagnostics",
+        status=FIT_STATUS_OK,
     )
-    (source / "manifest.json").write_text("new", encoding="utf-8")
-    (source / FIT_DIAGNOSTICS_FILE).write_bytes(b"new diagnostics")
-    (target / "manifest.json").write_text("old", encoding="utf-8")
-    (target / FIT_DIAGNOSTICS_FILE).write_bytes(b"old diagnostics")
     (target / "compare-reference.json").write_text("keep", encoding="utf-8")
 
     _publish_detector_artifact_outputs(source, target)
 
     for name in DETECTOR_ARRAYS:
-        np.testing.assert_allclose(np.load(target / f"{name}.npy"), [2.0])
+        np.testing.assert_allclose(np.load(target / f"{name}.npy"), 2.0)
         assert not (source / f"{name}.npy").exists()
     np.testing.assert_array_equal(
         np.load(target / FIT_STATUS_FILE),
-        np.array([FIT_STATUS_OK], dtype=np.uint8),
+        np.full((2, 4), FIT_STATUS_OK, dtype=np.uint8),
     )
     assert (target / "manifest.json").read_text(encoding="utf-8") == "new"
     assert (target / FIT_DIAGNOSTICS_FILE).read_bytes() == b"new diagnostics"
@@ -670,12 +658,223 @@ def test_publish_detector_artifacts_preserves_backup_when_rollback_fails(
         detector_artifacts.shutil, "move", fail_install_and_restore
     )
 
-    with pytest.raises(OSError, match="install failed"):
+    with pytest.raises(OSError, match="install failed") as exc_info:
         _publish_detector_artifact_outputs(source, target)
 
     backups = list(tmp_path.glob(f".{target.name}.backup-*"))
     assert len(backups) == 1
     assert (backups[0] / "manifest.json").read_text(encoding="utf-8") == "old"
+    assert any(str(backups[0]) in note for note in exc_info.value.__notes__)
+
+
+def test_publish_detector_artifacts_rolls_back_mid_backup_failure(
+    tmp_path,
+    monkeypatch,
+):
+    import cuphoton.xray.detector_artifacts as detector_artifacts
+
+    source = tmp_path / "source"
+    target = tmp_path / "target"
+    _write_publish_generation(
+        target,
+        fill=1.0,
+        manifest_text="old",
+        diagnostics=b"old diagnostics",
+    )
+    _write_publish_generation(
+        source,
+        fill=2.0,
+        manifest_text="new",
+        diagnostics=b"new diagnostics",
+    )
+    real_move = detector_artifacts.shutil.move
+
+    def fail_backup(source_path, target_path):
+        src = Path(source_path)
+        dst = Path(target_path)
+        if (
+            src.parent == target
+            and dst.parent.name.startswith(f".{target.name}.backup-")
+            and src.name == "amp_all.npy"
+        ):
+            raise OSError("backup failed mid-phase")
+        return real_move(source_path, target_path)
+
+    monkeypatch.setattr(detector_artifacts.shutil, "move", fail_backup)
+
+    with pytest.raises(OSError, match="backup failed mid-phase"):
+        _publish_detector_artifact_outputs(source, target)
+
+    for name in DETECTOR_ARRAYS:
+        np.testing.assert_allclose(np.load(target / f"{name}.npy"), 1.0)
+    assert (target / "manifest.json").read_text(encoding="utf-8") == "old"
+    assert (target / FIT_DIAGNOSTICS_FILE).read_bytes() == b"old diagnostics"
+    assert not list(tmp_path.glob(f".{target.name}.backup-*"))
+
+
+def test_publish_detector_artifacts_unlinks_partial_file_on_mid_copy_failure(
+    tmp_path,
+    monkeypatch,
+):
+    import cuphoton.xray.detector_artifacts as detector_artifacts
+
+    source = tmp_path / "source"
+    target = tmp_path / "target"
+    _write_publish_generation(
+        target,
+        fill=1.0,
+        manifest_text="old",
+        diagnostics=None,
+    )
+    _write_publish_generation(
+        source,
+        fill=2.0,
+        manifest_text="new",
+        diagnostics=b"new diagnostics",
+    )
+    real_move = detector_artifacts.shutil.move
+
+    def fail_mid_copy(source_path, target_path):
+        src = Path(source_path)
+        if src.parent == source and src.name == FIT_DIAGNOSTICS_FILE:
+            Path(target_path).write_bytes(b"partial")
+            raise OSError("mid-copy failure")
+        return real_move(source_path, target_path)
+
+    monkeypatch.setattr(detector_artifacts.shutil, "move", fail_mid_copy)
+
+    with pytest.raises(OSError, match="mid-copy failure"):
+        _publish_detector_artifact_outputs(source, target)
+
+    assert not (target / FIT_DIAGNOSTICS_FILE).exists()
+    for name in DETECTOR_ARRAYS:
+        np.testing.assert_allclose(np.load(target / f"{name}.npy"), 1.0)
+    assert (target / "manifest.json").read_text(encoding="utf-8") == "old"
+    assert not list(tmp_path.glob(f".{target.name}.backup-*"))
+
+
+def test_publish_detector_artifacts_missing_source_leaves_target_intact(
+    tmp_path,
+):
+    source = tmp_path / "source"
+    target = tmp_path / "target"
+    _write_publish_generation(target, fill=1.0, manifest_text="old")
+    _write_publish_generation(source, fill=2.0, manifest_text="new")
+    (source / FIT_STATUS_FILE).unlink()
+
+    with pytest.raises(FileNotFoundError):
+        _publish_detector_artifact_outputs(source, target)
+
+    for name in DETECTOR_ARRAYS:
+        np.testing.assert_allclose(np.load(target / f"{name}.npy"), 1.0)
+    assert (target / "manifest.json").read_text(encoding="utf-8") == "old"
+    assert not list(tmp_path.glob(f".{target.name}.backup-*"))
+
+
+def test_publish_detector_artifacts_rejects_source_directory_and_same_dir(
+    tmp_path,
+):
+    source = tmp_path / "source"
+    target = tmp_path / "target"
+    _write_publish_generation(target, fill=1.0, manifest_text="old")
+    _write_publish_generation(source, fill=2.0, manifest_text="new")
+    (source / FIT_STATUS_FILE).unlink()
+    (source / FIT_STATUS_FILE).mkdir()
+
+    with pytest.raises(IsADirectoryError, match=FIT_STATUS_FILE):
+        _publish_detector_artifact_outputs(source, target)
+
+    with pytest.raises(ValueError, match="must differ"):
+        _publish_detector_artifact_outputs(target, target)
+
+    for name in DETECTOR_ARRAYS:
+        np.testing.assert_allclose(np.load(target / f"{name}.npy"), 1.0)
+    assert (target / "manifest.json").read_text(encoding="utf-8") == "old"
+    assert not list(tmp_path.glob(f".{target.name}.backup-*"))
+
+
+def test_publish_detector_artifacts_handles_broken_symlink_in_target(
+    tmp_path,
+    monkeypatch,
+):
+    import cuphoton.xray.detector_artifacts as detector_artifacts
+
+    source = tmp_path / "source"
+    target = tmp_path / "target"
+    _write_publish_generation(
+        target,
+        fill=1.0,
+        manifest_text="old",
+        diagnostics=None,
+    )
+    broken_link = target / FIT_DIAGNOSTICS_FILE
+    broken_link.symlink_to(tmp_path / "does-not-exist")
+    _write_publish_generation(
+        source,
+        fill=2.0,
+        manifest_text="new",
+        diagnostics=b"new diagnostics",
+    )
+
+    real_move = detector_artifacts.shutil.move
+
+    def fail_manifest(source_path, target_path):
+        src = Path(source_path)
+        if src.parent == source and src.name == "manifest.json":
+            raise OSError("manifest move failed")
+        return real_move(source_path, target_path)
+
+    monkeypatch.setattr(detector_artifacts.shutil, "move", fail_manifest)
+    with pytest.raises(OSError, match="manifest move failed"):
+        _publish_detector_artifact_outputs(source, target)
+
+    assert broken_link.is_symlink()
+    assert broken_link.readlink() == tmp_path / "does-not-exist"
+    assert (target / "manifest.json").read_text(encoding="utf-8") == "old"
+
+    monkeypatch.setattr(detector_artifacts.shutil, "move", real_move)
+    _write_publish_generation(
+        source,
+        fill=2.0,
+        manifest_text="new",
+        diagnostics=b"new diagnostics",
+    )
+    _publish_detector_artifact_outputs(source, target)
+    assert not broken_link.is_symlink()
+    assert broken_link.read_bytes() == b"new diagnostics"
+    assert (target / "manifest.json").read_text(encoding="utf-8") == "new"
+
+
+def test_publish_detector_artifacts_places_backup_in_parent_for_dot_target(
+    tmp_path,
+    monkeypatch,
+):
+    import cuphoton.xray.detector_artifacts as detector_artifacts
+
+    source = tmp_path / "source"
+    target = tmp_path / "target"
+    _write_publish_generation(target, fill=1.0, manifest_text="old")
+    _write_publish_generation(source, fill=2.0, manifest_text="new")
+
+    seen_backup_parents: list[Path] = []
+    real_move = detector_artifacts.shutil.move
+
+    def record_backup(source_path, target_path):
+        dst = Path(target_path)
+        if dst.parent.name.startswith(f".{target.name}.backup-"):
+            seen_backup_parents.append(dst.parent.parent)
+        return real_move(source_path, target_path)
+
+    monkeypatch.setattr(detector_artifacts.shutil, "move", record_backup)
+    monkeypatch.chdir(target)
+
+    _publish_detector_artifact_outputs(source, Path("."))
+
+    assert seen_backup_parents
+    assert all(parent == tmp_path.resolve() for parent in seen_backup_parents)
+    assert not list(target.glob("..backup-*"))
+    assert not list(tmp_path.glob(f".{target.name}.backup-*"))
+    assert (target / "manifest.json").read_text(encoding="utf-8") == "new"
 
 
 def test_publish_detector_artifacts_layout_switch_and_rollback(
