@@ -119,6 +119,32 @@ __device__ double lanczos_weight(double t, int a) {
     return fabs(t) <= double(a) ? sincpi(t) * sincpi(t / double(a)) : 0.0;
 }
 
+__device__ bool floor_in_support(
+    double coord, Index limit, int start, int window, Index& base) {
+    if (!isfinite(coord)) {
+        return false;
+    }
+    const double floored = floor(coord);
+    const double min_base = double(-(start + window - 1));
+    const double max_base = double(limit - 1 - start);
+    if (floored < min_base || floored > max_base) {
+        return false;
+    }
+    base = Index(floored);
+    return true;
+}
+
+__device__ Index clamp_round(double coord, Index limit) {
+    if (coord <= 0.0) {
+        return 0;
+    }
+    if (coord >= double(limit - 1)) {
+        return limit - 1;
+    }
+    const Index rounded = llround(coord);
+    return rounded < 0 ? 0 : (rounded >= limit ? limit - 1 : rounded);
+}
+
 __device__ void sample(
     const double* source,
     const double* variance,
@@ -132,73 +158,84 @@ __device__ void sample(
     bool fused_bilinear_image,
     double& value,
     double& var) {
-    const Index x0 = Index(floor(x)), y0 = Index(floor(y));
-    const double fx = x - double(x0), fy = y - double(y0);
+    const int start = interpolation == 0 ? 0 : (two_a ? -(a - 1) : -a);
+    const int window = interpolation == 0 ? 2 : (two_a ? 2 * a : 2 * a + 1);
     double num = 0.0, num_var = 0.0, norm = 0.0;
-    if (interpolation == 0) {
-        double weights[4] = {
-            (1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy};
-        const Index xs[4] = {x0, x0 + 1, x0, x0 + 1};
-        const Index ys[4] = {y0, y0, y0 + 1, y0 + 1};
-        for (int k = 0; k < 4; ++k) {
-            if (xs[k] < 0 || xs[k] >= width || ys[k] < 0 || ys[k] >= height) {
-                weights[k] = 0.0;
+    Index x0 = 0, y0 = 0;
+    const bool in_support = floor_in_support(x, width, start, window, x0)
+        && floor_in_support(y, height, start, window, y0);
+    if (in_support) {
+        const double fx = x - double(x0), fy = y - double(y0);
+        if (interpolation == 0) {
+            double weights[4] = {(1.0 - fx) * (1.0 - fy),
+                fx * (1.0 - fy),
+                (1.0 - fx) * fy,
+                fx * fy};
+            const Index xs[4] = {x0, x0 + 1, x0, x0 + 1};
+            const Index ys[4] = {y0, y0, y0 + 1, y0 + 1};
+            for (int k = 0; k < 4; ++k) {
+                if (xs[k] < 0 || xs[k] >= width || ys[k] < 0
+                    || ys[k] >= height) {
+                    weights[k] = 0.0;
+                }
+                norm += weights[k];
             }
-            norm += weights[k];
-        }
-        for (int k = 0; k < 4; ++k) {
-            const double w = weights[k];
-            if (w == 0.0) {
-                continue;
-            }
-            const Index offset = ys[k] * width + xs[k];
-            if (source) {
-                num = fused_bilinear_image
-                    ? __fma_rn(w, source[offset], num)
-                    : __dadd_rn(num, __dmul_rn(w, source[offset]));
-            }
-            if (variance) {
-                num_var = __fma_rn(w * w, variance[offset], num_var);
-            }
-        }
-    } else {
-        const int start = two_a ? -(a - 1) : -a;
-        const int window = two_a ? 2 * a : 2 * a + 1;
-        double wx[16], wy[16];
-        double sum_x = 0.0, sum_y = 0.0;
-        for (int k = 0; k < window; ++k) {
-            const Index xx = x0 + start + k, yy = y0 + start + k;
-            wx[k] =
-                xx >= 0 && xx < width ? lanczos_weight(start + k - fx, a) : 0.0;
-            wy[k] = yy >= 0 && yy < height ? lanczos_weight(start + k - fy, a)
-                                           : 0.0;
-            sum_x += wx[k];
-            sum_y += wy[k];
-        }
-        norm = sum_x * sum_y;
-        for (int iy = 0; iy < window; ++iy) {
-            if (wy[iy] == 0.0) {
-                continue;
-            }
-            const Index yy = y0 + start + iy;
-            if (yy < 0 || yy >= height) {
-                continue;
-            }
-            for (int ix = 0; ix < window; ++ix) {
-                if (wx[ix] == 0.0) {
+            for (int k = 0; k < 4; ++k) {
+                const double w = weights[k];
+                if (w == 0.0) {
                     continue;
                 }
-                const Index xx = x0 + start + ix;
-                if (xx < 0 || xx >= width) {
-                    continue;
-                }
-                const double weight = wy[iy] * wx[ix];
+                const Index offset = ys[k] * width + xs[k];
                 if (source) {
-                    num = __fma_rn(weight, source[yy * width + xx], num);
+                    num = fused_bilinear_image
+                        ? __fma_rn(w, source[offset], num)
+                        : __dadd_rn(num, __dmul_rn(w, source[offset]));
                 }
                 if (variance) {
-                    num_var = __fma_rn(
-                        weight * weight, variance[yy * width + xx], num_var);
+                    num_var = __fma_rn(w * w, variance[offset], num_var);
+                }
+            }
+        } else {
+            double wx[16], wy[16];
+            double sum_x = 0.0, sum_y = 0.0;
+            for (int k = 0; k < window; ++k) {
+                const Index xx = x0 + start + k, yy = y0 + start + k;
+                wx[k] = xx >= 0 && xx < width
+                    ? lanczos_weight(start + k - fx, a)
+                    : 0.0;
+                wy[k] = yy >= 0 && yy < height
+                    ? lanczos_weight(start + k - fy, a)
+                    : 0.0;
+                sum_x += wx[k];
+                sum_y += wy[k];
+            }
+            norm = sum_x * sum_y;
+            for (int iy = 0; iy < window; ++iy) {
+                if (wy[iy] == 0.0) {
+                    continue;
+                }
+                const Index yy = y0 + start + iy;
+                if (yy < 0 || yy >= height) {
+                    continue;
+                }
+                for (int ix = 0; ix < window; ++ix) {
+                    if (wx[ix] == 0.0) {
+                        continue;
+                    }
+                    const Index xx = x0 + start + ix;
+                    if (xx < 0 || xx >= width) {
+                        continue;
+                    }
+                    const double weight = wy[iy] * wx[ix];
+                    if (source) {
+                        num = __fma_rn(weight, source[yy * width + xx], num);
+                    }
+                    if (variance) {
+                        num_var = __fma_rn(
+                            weight * weight,
+                            variance[yy * width + xx],
+                            num_var);
+                    }
                 }
             }
         }
@@ -206,10 +243,8 @@ __device__ void sample(
     if (norm > 1e-12) {
         value = num / norm;
         var = num_var / (norm * norm);
-    } else if (interpolation != 0 && source) {
-        Index xx = llround(x), yy = llround(y);
-        xx = xx < 0 ? 0 : (xx >= width ? width - 1 : xx);
-        yy = yy < 0 ? 0 : (yy >= height ? height - 1 : yy);
+    } else if (interpolation != 0 && source && isfinite(x) && isfinite(y)) {
+        const Index xx = clamp_round(x, width), yy = clamp_round(y, height);
         value = source[yy * width + xx];
     }
 }
@@ -289,13 +324,14 @@ __global__ void reproject_kernel(
     }
     Mask bits = Mask(0);
     const bool finite = isfinite(x) && isfinite(y);
-    if (finite) {
-        const Index x0 = Index(floor(x)), y0 = Index(floor(y));
+    const int mask_interpolation = plane_aware ? interpolation : 0;
+    const int start = mask_interpolation == 0 ? 0 : (two_a ? -(a - 1) : -a);
+    const int window =
+        mask_interpolation == 0 ? 2 : (two_a ? 2 * a : 2 * a + 1);
+    Index x0 = 0, y0 = 0;
+    if (finite && floor_in_support(x, width, start, window, x0)
+        && floor_in_support(y, height, start, window, y0)) {
         const double fx = x - double(x0), fy = y - double(y0);
-        const int mask_interpolation = plane_aware ? interpolation : 0;
-        const int start = mask_interpolation == 0 ? 0 : (two_a ? -(a - 1) : -a);
-        const int window =
-            mask_interpolation == 0 ? 2 : (two_a ? 2 * a : 2 * a + 1);
         for (int iy = 0; iy < window; ++iy) {
             const int oy = start + iy;
             const Index yy = y0 + oy;
@@ -410,12 +446,12 @@ PyObject* prepare_mapping(PyObject*, PyObject* args) {
             throw std::invalid_argument(
                 "incompatible coarse mapping or source dimensions");
         }
-        StreamGuard guard(stream);
-        for (const auto* a : {&mapped, &xe, &ye, &x, &y, &area, &valid}) {
-            a->wait(guard.stream);
-        }
         {
             Detached detached;
+            StreamGuard guard(stream);
+            for (const auto* a : {&mapped, &xe, &ye, &x, &y, &area, &valid}) {
+                a->wait(guard.stream);
+            }
             if (x.size) {
                 mapping_kernel<<<(x.size + 255) / 256, 256, 0, guard.stream>>>(
                     mapped.data<double>(),
@@ -529,51 +565,51 @@ PyObject* reproject(PyObject*, PyObject* args) {
                 mask ? mask->kind : 'b', mask ? mask->itemsize : 1, 2, true);
             same_shape(x, *out_mask);
         }
-        StreamGuard guard(stream);
-        for (const auto* arr : {&source,
-                 &x,
-                 &y,
-                 &area,
-                 &valid,
-                 variance.get(),
-                 mask.get(),
-                 out.get(),
-                 out_var.get(),
-                 out_mask.get()}) {
-            if (arr) {
-                arr->wait(guard.stream);
-            }
-        }
-        const auto launch = [&](auto mask_type) {
-            using Mask = decltype(mask_type);
-            if (x.size) {
-                reproject_kernel<Mask>
-                    <<<(x.size + 127) / 128, 128, 0, guard.stream>>>(
-                        out ? source.data<double>() : nullptr,
-                        variance ? variance->data<double>() : nullptr,
-                        mask ? mask->data<Mask>() : nullptr,
-                        source.shape[0],
-                        source.shape[1],
-                        x.data<double>(),
-                        y.data<double>(),
-                        area.data<double>(),
-                        valid.data<bool>(),
-                        out ? out->data<double>() : nullptr,
-                        out_var ? out_var->data<double>() : nullptr,
-                        out_mask ? out_mask->data<Mask>() : nullptr,
-                        x.size,
-                        interpolation,
-                        a,
-                        bool(two_a),
-                        bool(scale_area),
-                        bool(plane_aware),
-                        fill,
-                        variance_fill,
-                        Mask(invalid_mask));
-            }
-        };
         {
             Detached detached;
+            StreamGuard guard(stream);
+            for (const auto* arr : {&source,
+                     &x,
+                     &y,
+                     &area,
+                     &valid,
+                     variance.get(),
+                     mask.get(),
+                     out.get(),
+                     out_var.get(),
+                     out_mask.get()}) {
+                if (arr) {
+                    arr->wait(guard.stream);
+                }
+            }
+            const auto launch = [&](auto mask_type) {
+                using Mask = decltype(mask_type);
+                if (x.size) {
+                    reproject_kernel<Mask>
+                        <<<(x.size + 127) / 128, 128, 0, guard.stream>>>(
+                            out ? source.data<double>() : nullptr,
+                            variance ? variance->data<double>() : nullptr,
+                            mask ? mask->data<Mask>() : nullptr,
+                            source.shape[0],
+                            source.shape[1],
+                            x.data<double>(),
+                            y.data<double>(),
+                            area.data<double>(),
+                            valid.data<bool>(),
+                            out ? out->data<double>() : nullptr,
+                            out_var ? out_var->data<double>() : nullptr,
+                            out_mask ? out_mask->data<Mask>() : nullptr,
+                            x.size,
+                            interpolation,
+                            a,
+                            bool(two_a),
+                            bool(scale_area),
+                            bool(plane_aware),
+                            fill,
+                            variance_fill,
+                            Mask(invalid_mask));
+                }
+            };
             if (!mask || mask->kind == 'b') {
                 launch(bool{});
             } else if (mask->itemsize == 1) {
@@ -611,12 +647,12 @@ PyObject* mapping_edge_score(PyObject*, PyObject* args) {
         if (height < 1 || width < 1) {
             throw std::invalid_argument("source dimensions must be positive");
         }
-        StreamGuard guard(stream);
-        for (const auto* arr : {&x, &y, &out}) {
-            arr->wait(guard.stream);
-        }
         {
             Detached detached;
+            StreamGuard guard(stream);
+            for (const auto* arr : {&x, &y, &out}) {
+                arr->wait(guard.stream);
+            }
             if (x.size) {
                 edge_score_kernel<<<
                     (x.size + 255) / 256,
@@ -657,12 +693,12 @@ PyObject* sample_mapping(PyObject*, PyObject* args) {
             throw std::invalid_argument(
                 "mapping indices must have shape (N, 2)");
         }
-        StreamGuard guard(stream);
-        for (const auto* arr : {&x, &y, &indices, &out}) {
-            arr->wait(guard.stream);
-        }
         {
             Detached detached;
+            StreamGuard guard(stream);
+            for (const auto* arr : {&x, &y, &indices, &out}) {
+                arr->wait(guard.stream);
+            }
             const Index count = indices.shape[0];
             if (count) {
                 sample_mapping_kernel<<<

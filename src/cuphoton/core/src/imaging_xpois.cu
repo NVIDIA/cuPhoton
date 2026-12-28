@@ -735,7 +735,7 @@ PyObject* solve_constant_kernel(PyObject*, PyObject* arguments) {
                 sizeof(row_count),
                 cudaMemcpyDeviceToHost,
                 stream.stream));
-            stream.finish();
+            stream.sync();
             if (host_counters[0]) {
                 throw std::invalid_argument(
                     "variance must be strictly positive");
@@ -919,7 +919,7 @@ PyObject* solve_constant_kernel(PyObject*, PyObject* arguments) {
                 sizeof(double),
                 cudaMemcpyDeviceToHost,
                 stream.stream));
-            stream.finish();
+            stream.sync();
             if (host_info) {
                 throw std::invalid_argument(
                     "fit normal equations are singular for the requested basis");
@@ -956,7 +956,7 @@ PyObject* solve_constant_kernel(PyObject*, PyObject* arguments) {
                 sizeof(int),
                 cudaMemcpyDeviceToHost,
                 stream.stream));
-            stream.finish();
+            stream.sync();
             if (host_info) {
                 throw std::invalid_argument(
                     "fit normal equations could not be solved");
@@ -978,7 +978,7 @@ PyObject* solve_constant_kernel(PyObject*, PyObject* arguments) {
                 sizeof(int),
                 cudaMemcpyDeviceToHost,
                 stream.stream));
-            stream.finish();
+            stream.sync();
             if (host_info) {
                 throw std::invalid_argument(
                     "fit normal equations could not be solved");

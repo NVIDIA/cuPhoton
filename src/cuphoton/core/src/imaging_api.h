@@ -36,6 +36,20 @@ struct Detached {
     Detached& operator=(const Detached&) = delete;
 };
 
+inline bool is_supported_dtype(char kind, int itemsize) {
+    switch (kind) {
+    case 'b':
+        return itemsize == 1;
+    case 'f':
+        return itemsize == 2 || itemsize == 4 || itemsize == 8;
+    case 'i':
+    case 'u':
+        return itemsize == 1 || itemsize == 2 || itemsize == 4 || itemsize == 8;
+    default:
+        return false;
+    }
+}
+
 // Arguments retain the Python owners until the stream has completed. Calls
 // accept the consumer stream explicitly and join producer streams with events.
 struct Array {
@@ -90,13 +104,20 @@ struct Array {
         } catch (...) {
             throw std::invalid_argument("invalid CUDA array dtype");
         }
-        if ((kind != 'f' && kind != 'i' && kind != 'u' && kind != 'b')
-            || (itemsize != 1 && itemsize != 2 && itemsize != 4
-                && itemsize != 8)) {
+        if (!is_supported_dtype(kind, itemsize)) {
             throw std::invalid_argument("unsupported CUDA array dtype");
         }
         pointer = PyLong_AsVoidPtr(PyTuple_GetItem(data, 0));
-        writable = PyObject_IsTrue(PyTuple_GetItem(data, 1)) == 0;
+        if (PyErr_Occurred()) {
+            PyErr_Clear();
+            throw std::invalid_argument("invalid CUDA array pointer");
+        }
+        const int read_only = PyObject_IsTrue(PyTuple_GetItem(data, 1));
+        if (read_only < 0) {
+            PyErr_Clear();
+            throw std::invalid_argument("invalid CUDA array read-only flag");
+        }
+        writable = read_only == 0;
         std::int64_t layout_bytes = itemsize;
         for (Py_ssize_t i = 0; i < PyTuple_Size(dimensions); ++i) {
             const auto dimension =
@@ -246,14 +267,22 @@ struct DeviceBuffer {
 // Drain on errors too, before argument owners or intermediate buffers leave scope.
 struct StreamGuard {
     cudaStream_t stream;
+    bool synced = false;
     explicit StreamGuard(std::uintptr_t value)
         : stream(reinterpret_cast<cudaStream_t>(value)) {}
     ~StreamGuard() {
-        cudaStreamSynchronize(stream);
+        if (!synced) {
+            cudaStreamSynchronize(stream);
+        }
     }
-    void finish() {
+    void sync() {
+        synced = false;
         check(cudaGetLastError());
         check(cudaStreamSynchronize(stream));
+    }
+    void finish() {
+        sync();
+        synced = true;
     }
 };
 

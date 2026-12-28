@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Core native imaging
+
+- Widen box, pixel, and grid-launch index arithmetic in native compact-source
+  selection (`imaging_selection.cu`) to 64-bit integers and validate box count
+  bounds before kernel launch, preventing 32-bit signed overflow and
+  out-of-bounds device writes on wide stamps or large box counts.
+- Reject malformed CUDA Array Interface `(kind, itemsize)` pairs (such as
+  `|b4` or `|f1`) and check Python error state after reading buffer pointers
+  and read-only flags in `imaging_api.h`.
+- Guard extreme finite coordinates before integer floor/round conversion in
+  native reprojection (`imaging_reproject.cu`) while preserving near-edge tap
+  support, and order `StreamGuard` inside `Detached` so stream cleanup never
+  synchronizes while holding the GIL.
+
 ### Forced photometry
 
 - Read co-registered FITS regions directly into xFit forced photometry
