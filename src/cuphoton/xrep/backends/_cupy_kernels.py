@@ -13,7 +13,88 @@ the CuPy backend is interchangeable with the CPU and Torch backends.
 
 from __future__ import annotations
 
+import operator
+
 import cupy as cp
+
+# Register window of the fused Lanczos kernels; the 2a footprint reaches it
+# at lanczos_a=8 and the 2a+1 footprint at lanczos_a=7.
+_MAX_LANCZOS_WINDOW = 16
+
+
+def _validate_lanczos_window(
+    lanczos_a: int,
+    two_a_footprint: bool,
+) -> int:
+    """Validate that a Lanczos radius fits inside the 16-tap window."""
+
+    if isinstance(lanczos_a, bool):
+        raise ValueError(
+            f"lanczos_a must be an integer, got bool ({lanczos_a!r})"
+        )
+    try:
+        radius = operator.index(lanczos_a)
+    except TypeError as exc:
+        raise ValueError(
+            f"lanczos_a must be an integer, got {lanczos_a!r}"
+        ) from exc
+
+    if not isinstance(two_a_footprint, bool):
+        raise ValueError(
+            f"two_a_footprint must be a bool, got {two_a_footprint!r}"
+        )
+
+    largest_a = (_MAX_LANCZOS_WINDOW - (0 if two_a_footprint else 1)) // 2
+    if not 1 <= radius <= largest_a:
+        raise ValueError(
+            f"lanczos_a must be between 1 and {largest_a} for "
+            f"two_a_footprint={two_a_footprint} (fused kernel window of "
+            f"{_MAX_LANCZOS_WINDOW} taps), got {radius}"
+        )
+    return radius
+
+
+def _validate_2d_nonempty_array(
+    array: cp.ndarray, name: str
+) -> tuple[int, int]:
+    """Validate that ``array`` is non-empty 2D and return ``(H, W)``."""
+
+    if getattr(array, "ndim", None) != 2:
+        raise ValueError(f"{name} must be 2D")
+    height, width = (int(array.shape[0]), int(array.shape[1]))
+    if height < 1 or width < 1:
+        raise ValueError(
+            f"{name} must be non-empty, got shape {(height, width)}"
+        )
+    return height, width
+
+
+def _validate_mapping_planes(
+    x: cp.ndarray,
+    y: cp.ndarray,
+    valid: cp.ndarray | None = None,
+    area: cp.ndarray | None = None,
+) -> tuple[int, int]:
+    """Validate that destination mapping planes are 2D and share one shape."""
+
+    if getattr(x, "ndim", None) != 2:
+        raise ValueError("x must be 2D")
+    shape = (int(x.shape[0]), int(x.shape[1]))
+    for name, plane in (("y", y), ("valid", valid), ("area", area)):
+        if plane is None:
+            continue
+        plane_shape = getattr(plane, "shape", None)
+        if (
+            getattr(plane, "ndim", None) != 2
+            or plane_shape is None
+            or tuple(int(dim) for dim in plane_shape) != shape
+        ):
+            raise ValueError(
+                f"{name} must be a 2D array with shape {shape}, "
+                f"got {plane_shape}"
+            )
+    return shape
+
 
 _MASK_OR_RAW_SOURCE = r"""
 #define DEFINE_MASK_OR_KERNEL(NAME, T)                                         \
@@ -34,6 +115,11 @@ extern "C" __global__ void NAME(                                               \
                                                                                \
     double x = x_in[idx];                                                      \
     double y = y_in[idx];                                                      \
+    if (!isfinite(x) || !isfinite(y)) {                                        \
+        out[idx] = invalid_mask_value;                                         \
+        return;                                                                \
+    }                                                                          \
+                                                                               \
     long long x0 = (long long)floor(x);                                        \
     long long y0 = (long long)floor(y);                                        \
     long long x1 = x0 + 1;                                                     \
@@ -76,7 +162,6 @@ extern "C" __global__ void NAME(                                               \
     }                                                                          \
                                                                                \
     bool invalid = !(                                                          \
-        isfinite(x) && isfinite(y) &&                                          \
         (x >= 0.0) && (x <= (double)(W - 1)) &&                                \
         (y >= 0.0) && (y <= (double)(H - 1))                                   \
     );                                                                         \
@@ -152,6 +237,10 @@ _lanczos_elem = cp.ElementwiseKernel(
     operation=r"""
         double x = xf;
         double y = yf;
+        if (!isfinite(x) || !isfinite(y)) {
+            out = nan("");
+            return;
+        }
 
         long long i0 = (long long)floor(x);
         long long j0 = (long long)floor(y);
@@ -162,7 +251,7 @@ _lanczos_elem = cp.ElementwiseKernel(
         int start = two_a_footprint ? (-(a_loc - 1)) : (-a_loc);
         int win   = two_a_footprint ? (2*a_loc)      : (2*a_loc + 1);
 
-        const int MAXWIN = 16;
+        const int MAXWIN = 16;  // kept in step with _MAX_LANCZOS_WINDOW
         double wx[MAXWIN];
         double wy[MAXWIN];
 
@@ -275,6 +364,9 @@ __device__ __forceinline__ double xrep_lanczos3_sample_one(
     double y,
     double eps
 ) {
+    if (!isfinite(x) || !isfinite(y)) {
+        return nan("");
+    }
     long long i0 = (long long)floor(x);
     long long j0 = (long long)floor(y);
     double fx = x - (double)i0;
@@ -449,12 +541,13 @@ def sample_lanczos_cupy(
 ) -> cp.ndarray:
     """Single-launch fused Lanczos sampling (AFW-aligned numerics)."""
 
-    if source.ndim != 2:
-        raise ValueError("source must be 2D")
-    height, width = (int(source.shape[0]), int(source.shape[1]))
-    hout, wout = x.shape
+    height, width = _validate_2d_nonempty_array(source, "source")
+    hout, wout = _validate_mapping_planes(x, y)
+    radius = _validate_lanczos_window(a, two_a_footprint)
 
-    src64 = source.astype(cp.float64, copy=False).ravel()
+    src64 = cp.ascontiguousarray(
+        source.astype(cp.float64, copy=False)
+    ).ravel()
     xf = x.astype(cp.float64, copy=False)
     yf = y.astype(cp.float64, copy=False)
 
@@ -464,7 +557,7 @@ def sample_lanczos_cupy(
         width,
         xf,
         yf,
-        a,
+        radius,
         1 if two_a_footprint else 0,
         eps,
     )
@@ -480,10 +573,9 @@ def sample_lanczos3_cupy_raw(
 ) -> cp.ndarray:
     """Specialized RawKernel Lanczos3 sampler for the AFW 6-tap footprint."""
 
-    if source.ndim != 2:
-        raise ValueError("source must be 2D")
-    height, width = (int(source.shape[0]), int(source.shape[1]))
-    output = cp.empty(x.shape, dtype=cp.float64)
+    height, width = _validate_2d_nonempty_array(source, "source")
+    out_shape = _validate_mapping_planes(x, y)
+    output = cp.empty(out_shape, dtype=cp.float64)
     n = int(output.size)
     if n == 0:
         return output
@@ -527,10 +619,9 @@ def reproject_lanczos3_cupy_raw(
 ) -> cp.ndarray:
     """Reproject with a Lanczos3 RawKernel that fuses validity and area."""
 
-    if source.ndim != 2:
-        raise ValueError("source must be 2D")
-    height, width = (int(source.shape[0]), int(source.shape[1]))
-    output = cp.empty(x.shape, dtype=cp.float64)
+    height, width = _validate_2d_nonempty_array(source, "source")
+    out_shape = _validate_mapping_planes(x, y, valid, area)
+    output = cp.empty(out_shape, dtype=cp.float64)
     n = int(output.size)
     if n == 0:
         return output
@@ -578,7 +669,8 @@ def sample_bilinear_cupy(
     fill_value: float = float("nan"),
     eps: float = 1e-12,
 ) -> cp.ndarray:
-    height, width = source.shape
+    height, width = _validate_2d_nonempty_array(source, "source")
+    _validate_mapping_planes(x, y)
     x0 = cp.floor(x).astype(cp.int64)
     y0 = cp.floor(y).astype(cp.int64)
     x1 = x0 + 1
@@ -659,6 +751,9 @@ __device__ __forceinline__ void xrep_lanczos_pair(
     double* value,
     double* variance
 ) {
+    if (!isfinite(x) || !isfinite(y)) {
+        return;
+    }
     long long i0 = (long long)floor(x);
     long long j0 = (long long)floor(y);
     double fx = x - (double)i0;
@@ -728,10 +823,6 @@ __device__ __forceinline__ void xrep_lanczos_pair(
 }
 """
 
-# Register window of the fused Lanczos kernel; the 2a footprint reaches it
-# at lanczos_a=8 and the 2a+1 footprint at lanczos_a=7.
-_MAX_LANCZOS_WINDOW = 16
-
 _PAIR_PARAMS = r"""
     raw float64 src,
     raw float64 var,
@@ -764,7 +855,7 @@ _bilinear_pair_elem = cp.ElementwiseKernel(
     operation=r"""
         double value = fill;
         double variance = var_fill;
-        if (valid) {
+        if (valid && isfinite(x) && isfinite(y)) {
             long long x0 = (long long)floor(x);
             long long y0 = (long long)floor(y);
             long long x1 = x0 + 1;
@@ -872,17 +963,13 @@ def reproject_with_variance_cupy(
 
     if source.ndim != 2 or source_variance.shape != source.shape:
         raise ValueError("source and variance must be matching 2D arrays")
+    height, width = _validate_2d_nonempty_array(source, "source")
+    _validate_mapping_planes(x, y, valid, area)
     if interpolation not in {"bilinear", "lanczos3"}:
         raise ValueError("interpolation must be 'bilinear' or 'lanczos3'")
+    radius = 3
     if interpolation == "lanczos3":
-        largest_a = (_MAX_LANCZOS_WINDOW - (0 if two_a_footprint else 1)) // 2
-        if not 1 <= lanczos_a <= largest_a:
-            raise ValueError(
-                f"lanczos_a must be between 1 and {largest_a} for "
-                f"two_a_footprint={two_a_footprint} (fused kernel window of "
-                f"{_MAX_LANCZOS_WINDOW} taps), got {lanczos_a}"
-            )
-    height, width = (int(source.shape[0]), int(source.shape[1]))
+        radius = _validate_lanczos_window(lanczos_a, two_a_footprint)
     args = (
         cp.ascontiguousarray(source, dtype=cp.float64).ravel(),
         cp.ascontiguousarray(source_variance, dtype=cp.float64).ravel(),
@@ -901,7 +988,7 @@ def reproject_with_variance_cupy(
         return _bilinear_pair_elem(*args)
     if lanczos3_specialized:
         return _lanczos3_pair_elem(*args)
-    return _lanczos_pair_elem(*args, lanczos_a, int(two_a_footprint))
+    return _lanczos_pair_elem(*args, radius, int(two_a_footprint))
 
 
 # ------------------------------------------------------------------------- #
@@ -918,12 +1005,14 @@ def propagate_mask_or_cupy(
     invalid_mask_value: int | bool = 1,
 ) -> cp.ndarray:
     mask = source_mask
-    if mask.ndim != 2:
-        raise ValueError("source_mask must be 2D")
+    height, width = _validate_2d_nonempty_array(mask, "source_mask")
+    out_shape = _validate_mapping_planes(x, y)
     if interpolation not in {"bilinear", "lanczos3"}:
         raise ValueError("interpolation must be 'bilinear' or 'lanczos3'")
+    radius = 3
+    if interpolation == "lanczos3":
+        radius = _validate_lanczos_window(lanczos_a, two_a_footprint)
 
-    height, width = mask.shape
     finite = cp.isfinite(x) & cp.isfinite(y)
     safe_x = cp.where(finite, x, 0.0)
     safe_y = cp.where(finite, y, 0.0)
@@ -938,14 +1027,14 @@ def propagate_mask_or_cupy(
         x_contributors = ((0, (1.0 - fx) != 0.0), (1, fx != 0.0))
         y_contributors = ((0, (1.0 - fy) != 0.0), (1, fy != 0.0))
     else:
-        start = -(lanczos_a - 1) if two_a_footprint else -lanczos_a
-        window = 2 * lanczos_a if two_a_footprint else 2 * lanczos_a + 1
+        start = -(radius - 1) if two_a_footprint else -radius
+        window = 2 * radius if two_a_footprint else 2 * radius + 1
         x_contributors = tuple(
             (
                 offset,
                 _lanczos_weight_is_nonzero_cupy(
                     offset - fx,
-                    lanczos_a,
+                    radius,
                 ),
             )
             for offset in range(start, start + window)
@@ -955,13 +1044,13 @@ def propagate_mask_or_cupy(
                 offset,
                 _lanczos_weight_is_nonzero_cupy(
                     offset - fy,
-                    lanczos_a,
+                    radius,
                 ),
             )
             for offset in range(start, start + window)
         )
 
-    out = cp.zeros(x.shape, dtype=mask.dtype)
+    out = cp.zeros(out_shape, dtype=mask.dtype)
     for offset_y, nonzero_y in y_contributors:
         yy = y0 + offset_y
         cy = cp.clip(yy, 0, height - 1)
@@ -1002,6 +1091,8 @@ def propagate_mask_or_cupy_raw(
     """Single-kernel mask propagation for bool and integer mask arrays."""
 
     mask = cp.asarray(source_mask)
+    height, width = _validate_2d_nonempty_array(mask, "source_mask")
+    out_shape = _validate_mapping_planes(x, y)
     if interpolation != "bilinear":
         return propagate_mask_or_cupy(
             mask,
@@ -1021,8 +1112,7 @@ def propagate_mask_or_cupy_raw(
             invalid_mask_value=invalid_mask_value,
         )
 
-    height, width = (int(mask.shape[0]), int(mask.shape[1]))
-    output = cp.empty(x.shape, dtype=mask.dtype)
+    output = cp.empty(out_shape, dtype=mask.dtype)
     n = int(output.size)
     if n == 0:
         return output

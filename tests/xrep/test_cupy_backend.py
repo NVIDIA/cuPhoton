@@ -622,14 +622,22 @@ def test_cupy_ignores_zero_weight_nonfinite_neighbors(
 
 @pytest.mark.parametrize(
     ("lanczos_a", "two_a_footprint"),
-    [(9, True), (8, False), (0, True)],
+    [(9, True), (8, False), (0, True), (-1, True), (True, True), (3.5, True)],
 )
-def test_cupy_fused_variance_rejects_lanczos_window_over_register_limit(
+def test_cupy_lanczos_rejects_window_over_register_limit(
     lanczos_a: int, two_a_footprint: bool
 ) -> None:
     source = cp.ones((4, 4), dtype=cp.float64)
     x = cp.full((1, 1), 1.5)
-    with pytest.raises(ValueError, match="lanczos_a must be between 1 and"):
+    with pytest.raises(ValueError, match="lanczos_a"):
+        sample_lanczos_cupy(
+            source,
+            x,
+            x,
+            a=lanczos_a,
+            two_a_footprint=two_a_footprint,
+        )
+    with pytest.raises(ValueError, match="lanczos_a"):
         cupy_kernels.reproject_with_variance_cupy(
             source,
             source,
