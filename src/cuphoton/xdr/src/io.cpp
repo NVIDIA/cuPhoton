@@ -550,9 +550,8 @@ NativeHduPlan plan_image_hdu(
 
 std::int32_t checked_tile_i32(std::int64_t value, const char* name) {
     if (value < 0
-        || value
-            > static_cast<std::int64_t>(
-                std::numeric_limits<std::int32_t>::max())) {
+        || value > static_cast<std::int64_t>(
+               std::numeric_limits<std::int32_t>::max())) {
         throw std::invalid_argument(
             std::string("FITS tile ") + name
             + " exceeds supported int32 range");
@@ -624,11 +623,11 @@ void build_tile_grid_2d(
 
     const auto r_tile_start = (roi_r0 / th) * th;
     const auto c_tile_start = (roi_c0 / tw) * tw;
-    for (std::int64_t tr0 = r_tile_start; tr0 < roi_r1; ) {
+    for (std::int64_t tr0 = r_tile_start; tr0 < roi_r1;) {
         const auto t_h_full = std::min(th, H - tr0);
         const auto inter_r0 = std::max(tr0, roi_r0);
         const auto inter_r1 = std::min(tr0 + t_h_full, roi_r1);
-        for (std::int64_t tc0 = c_tile_start; tc0 < roi_c1; ) {
+        for (std::int64_t tc0 = c_tile_start; tc0 < roi_c1;) {
             const auto t_w_full = std::min(tw, W - tc0);
             const auto inter_c0 = std::max(tc0, roi_c0);
             const auto inter_c1 = std::min(tc0 + t_w_full, roi_c1);
@@ -648,8 +647,7 @@ void build_tile_grid_2d(
                     checked_tile_i32(inter_r0 - tr0, "source row offset");
                 const auto src_c =
                     checked_tile_i32(inter_c0 - tc0, "source column offset");
-                const auto full_w =
-                    checked_tile_i32(t_w_full, "full width");
+                const auto full_w = checked_tile_i32(t_w_full, "full width");
                 hdu.tile_idx.push_back(row_i);
                 hdu.origins_r.push_back(orig_r);
                 hdu.origins_c.push_back(orig_c);

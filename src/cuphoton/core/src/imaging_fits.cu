@@ -131,8 +131,7 @@ __global__ void dequantize_kernel(
     const long long height = geometry.height[tile];
     const long long width = geometry.width[tile];
     if (origin_row < 0 || origin_col < 0 || height <= 0 || width <= 0
-        || origin_row + height > out_height
-        || origin_col + width > out_width) {
+        || origin_row + height > out_height || origin_col + width > out_width) {
         return;
     }
     const Real scale = static_cast<Real>(scales[tile]),
@@ -186,8 +185,7 @@ PyObject* restore_fits_tiles(PyObject*, PyObject* arguments) {
         const auto guard = decode_guard(guard_object);
         arrays[0].require('u', 1, 1);
         if (!arrays[1].writable || arrays[1].shape.size() != 2
-            || arrays[1].strides[1] != itemsize
-            || arrays[1].strides[0] < 0
+            || arrays[1].strides[1] != itemsize || arrays[1].strides[0] < 0
             || (arrays[1].shape[0] > 1
                 && arrays[1].strides[0] < arrays[1].shape[1] * itemsize)
             || arrays[1].itemsize != itemsize
@@ -224,7 +222,8 @@ PyObject* restore_fits_tiles(PyObject*, PyObject* arguments) {
             array.wait(stream.stream);
         }
         if (tiles) {
-            restore_kernel<<<static_cast<unsigned int>(tiles),
+            restore_kernel<<<
+                static_cast<unsigned int>(tiles),
                 256,
                 0,
                 stream.stream>>>(
