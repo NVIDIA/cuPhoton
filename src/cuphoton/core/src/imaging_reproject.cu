@@ -564,29 +564,28 @@ PyObject* reproject(PyObject*, PyObject* args) {
                 using Mask = decltype(mask_type);
                 if (x.size) {
                     const unsigned int blocks = grid_blocks_1d(x.size, 128);
-                    reproject_kernel<Mask>
-                        <<<blocks, 128, 0, guard.stream>>>(
-                            out ? source.data<double>() : nullptr,
-                            variance ? variance->data<double>() : nullptr,
-                            mask ? mask->data<Mask>() : nullptr,
-                            source.shape[0],
-                            source.shape[1],
-                            x.data<double>(),
-                            y.data<double>(),
-                            area.data<double>(),
-                            valid.data<bool>(),
-                            out ? out->data<double>() : nullptr,
-                            out_var ? out_var->data<double>() : nullptr,
-                            out_mask ? out_mask->data<Mask>() : nullptr,
-                            x.size,
-                            interpolation,
-                            a,
-                            bool(two_a),
-                            bool(scale_area),
-                            bool(plane_aware),
-                            fill,
-                            variance_fill,
-                            Mask(invalid_mask));
+                    reproject_kernel<Mask><<<blocks, 128, 0, guard.stream>>>(
+                        out ? source.data<double>() : nullptr,
+                        variance ? variance->data<double>() : nullptr,
+                        mask ? mask->data<Mask>() : nullptr,
+                        source.shape[0],
+                        source.shape[1],
+                        x.data<double>(),
+                        y.data<double>(),
+                        area.data<double>(),
+                        valid.data<bool>(),
+                        out ? out->data<double>() : nullptr,
+                        out_var ? out_var->data<double>() : nullptr,
+                        out_mask ? out_mask->data<Mask>() : nullptr,
+                        x.size,
+                        interpolation,
+                        a,
+                        bool(two_a),
+                        bool(scale_area),
+                        bool(plane_aware),
+                        fill,
+                        variance_fill,
+                        Mask(invalid_mask));
                 }
             };
             if (!mask || mask->kind == 'b') {

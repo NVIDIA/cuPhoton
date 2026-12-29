@@ -93,7 +93,11 @@ CUPHOTON_IMAGING_HD inline std::int64_t stamp_pixel_index(
 }
 
 CUPHOTON_IMAGING_HD inline bool floor_in_support(
-    double coord, std::int64_t limit, int start, int window, std::int64_t& base) {
+    double coord,
+    std::int64_t limit,
+    int start,
+    int window,
+    std::int64_t& base) {
     using std::floor;
     using std::isfinite;
     if (limit <= 0 || limit > kMaxExactDoubleIndex || !isfinite(coord)) {

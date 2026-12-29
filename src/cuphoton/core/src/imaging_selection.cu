@@ -280,7 +280,7 @@ __global__ void stamp_bits(
     std::int64_t span = 0;
     const std::int64_t total_pixels = stamp_tile_pixels(bounds, span);
     for (std::int64_t pixel = threadIdx.x; pixel < total_pixels;
-         pixel += blockDim.x) {
+        pixel += blockDim.x) {
         const std::int64_t index =
             stamp_pixel_index(bounds, span, width, pixel);
         atomicOr(
