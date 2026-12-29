@@ -250,8 +250,7 @@ __global__ void final_jacobians(
         T largest = 0;
         for (std::size_t pixel = 0; pixel < width; ++pixel) {
             largest = maximum(
-                largest,
-                fabs(jacobian[(row_8 + threadIdx.x) * width + pixel]));
+                largest, fabs(jacobian[(row_8 + threadIdx.x) * width + pixel]));
         }
         scale[row_8 + threadIdx.x] = !legacy && largest > 0 ? largest : T(1);
     }
@@ -319,8 +318,8 @@ __global__ void normalize_jacobians(
     T value = rn_div(
         jacobian[(std::size_t(row) * 8 + p) * width + pixel],
         scale[std::size_t(row) * 8 + p]);
-    std::size_t offset = transpose ? std::size_t(pixel) * 8 + p
-                                   : std::size_t(p) * width + pixel;
+    std::size_t offset =
+        transpose ? std::size_t(pixel) * 8 + p : std::size_t(p) * width + pixel;
     normalized[std::size_t(slot) * stride + offset] = value;
 }
 

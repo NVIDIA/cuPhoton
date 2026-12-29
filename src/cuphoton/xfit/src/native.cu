@@ -1640,11 +1640,8 @@ struct Workspace::Impl {
 
     template <typename Input, typename Output>
     void convert(const Input* input, Output* output, std::size_t count) {
-        convert_workspace<<<
-            grid_blocks(count, threads),
-            threads,
-            0,
-            stream>>>(input, output, count);
+        convert_workspace<<<grid_blocks(count, threads), threads, 0, stream>>>(
+            input, output, count);
         check(cudaGetLastError());
     }
 
