@@ -2947,6 +2947,270 @@ def test_raw_residual_rejects_invalid_frequency_buffer(
         )
 
 
+def _forbid_residual_kernel(monkeypatch, reason: str) -> None:
+    def unexpected_kernel(*args):
+        pytest.fail(reason)
+
+    monkeypatch.setattr(gpu_kernels, "_residual_kernel", unexpected_kernel)
+
+
+@pytest.mark.parametrize(
+    ("spectrum", "block_count"),
+    [
+        (np.ones((1, 3), np.complex64)[:, ::-1], 1),
+        (np.ones((3, 2), np.complex64).T, 2),
+        (np.ones((2, 6), np.complex64)[:, ::2], 2),
+        (np.ones((4, 3), np.complex64)[::2, :], 2),
+    ],
+    ids=["reversed", "transposed", "col-strided", "row-strided"],
+)
+def test_raw_residual_rejects_non_contiguous_spectrum(
+    spectrum, block_count, monkeypatch
+):
+    _forbid_residual_kernel(
+        monkeypatch, "non-contiguous spectrum reached the raw kernel"
+    )
+    parameters = np.zeros(
+        block_count * BLOCK_PARAMETERS_DTYPE.itemsize, dtype=np.uint8
+    )
+    frequencies = np.ones(spectrum.shape[1], dtype=np.float64)
+
+    with pytest.raises(TypeError, match="C-contiguous"):
+        apply_residual_phase(spectrum, parameters, frequencies, np)
+
+
+@pytest.mark.parametrize(
+    ("shape", "block_count"),
+    [((0, 3), 0), ((2, 0), 2)],
+    ids=["zero-rows", "zero-channels"],
+)
+def test_raw_residual_skips_launch_on_empty_spectrum(
+    shape, block_count, monkeypatch
+):
+    _forbid_residual_kernel(
+        monkeypatch, "empty spectrum should not launch the raw kernel"
+    )
+    spectrum = np.empty(shape, dtype=np.complex64)
+    parameters = np.zeros(
+        block_count * BLOCK_PARAMETERS_DTYPE.itemsize, dtype=np.uint8
+    )
+    frequencies = np.empty(shape[1], dtype=np.float64)
+
+    result = apply_residual_phase(spectrum, parameters, frequencies, np)
+    assert result is spectrum
+
+
+@pytest.mark.parametrize(
+    ("spectrum", "parameters", "frequencies", "error", "message"),
+    [
+        (
+            np.ones((1, 3), np.float32),
+            np.zeros(BLOCK_PARAMETERS_DTYPE.itemsize, dtype=np.uint8),
+            np.ones(3, dtype=np.float64),
+            TypeError,
+            "complex spectrum",
+        ),
+        (
+            np.ones((3,), np.complex64),
+            np.zeros(3 * BLOCK_PARAMETERS_DTYPE.itemsize, dtype=np.uint8),
+            np.ones(3, dtype=np.float64),
+            ValueError,
+            "one row per packed parameter block",
+        ),
+        (
+            np.ones((1, 2, 3), np.complex64),
+            np.zeros(BLOCK_PARAMETERS_DTYPE.itemsize, dtype=np.uint8),
+            np.ones(3, dtype=np.float64),
+            ValueError,
+            "one row per packed parameter block",
+        ),
+        (
+            np.empty((0, 3), np.complex64),
+            np.zeros(BLOCK_PARAMETERS_DTYPE.itemsize, dtype=np.uint8),
+            np.ones(3, dtype=np.float64),
+            ValueError,
+            "one row per packed parameter block",
+        ),
+        (
+            np.empty((2, 0), np.complex64),
+            np.zeros(2 * BLOCK_PARAMETERS_DTYPE.itemsize, dtype=np.uint8),
+            np.ones(1, dtype=np.float64),
+            TypeError,
+            "frequencies.*float64",
+        ),
+        (
+            np.ones((2, 4), np.complex64),
+            np.zeros(BLOCK_PARAMETERS_DTYPE.itemsize, dtype=np.uint8),
+            np.ones(4, dtype=np.float64),
+            ValueError,
+            "one row per packed parameter block",
+        ),
+        (
+            np.ones((1, 3), np.complex64),
+            np.zeros(2 * BLOCK_PARAMETERS_DTYPE.itemsize, dtype=np.uint8)[
+                ::2
+            ],
+            np.ones(3, dtype=np.float64),
+            TypeError,
+            "contiguous",
+        ),
+    ],
+    ids=[
+        "float32-spectrum",
+        "1d-spectrum",
+        "3d-spectrum",
+        "empty-rows-param-mismatch",
+        "empty-cols-freq-mismatch",
+        "param-count-mismatch",
+        "strided-params",
+    ],
+)
+def test_raw_residual_validates_inputs_before_early_return_and_launch(
+    spectrum, parameters, frequencies, error, message, monkeypatch
+):
+    _forbid_residual_kernel(
+        monkeypatch, "invalid input reached the raw kernel"
+    )
+    with pytest.raises(error, match=message):
+        apply_residual_phase(spectrum, parameters, frequencies, np)
+
+
+def test_raw_residual_rejects_channel_count_over_int32_max(monkeypatch):
+    _forbid_residual_kernel(
+        monkeypatch, "oversized channel count reached the raw kernel"
+    )
+    too_many_channels = int(np.iinfo(np.int32).max) + 1
+    spectrum = SimpleNamespace(
+        dtype=np.dtype(np.complex64),
+        ndim=2,
+        shape=(1, too_many_channels),
+        size=too_many_channels,
+        flags=SimpleNamespace(c_contiguous=True),
+    )
+    frequencies = SimpleNamespace(
+        dtype=np.dtype(np.float64),
+        shape=(too_many_channels,),
+        flags=SimpleNamespace(c_contiguous=True),
+    )
+    parameters = np.zeros(BLOCK_PARAMETERS_DTYPE.itemsize, dtype=np.uint8)
+
+    with pytest.raises(ValueError, match="channel count"):
+        apply_residual_phase(spectrum, parameters, frequencies, np)
+
+
+def test_raw_residual_bounds_cuda_grid_size(monkeypatch):
+    max_int32 = int(np.iinfo(np.int32).max)
+    launches = []
+    monkeypatch.setattr(
+        gpu_kernels,
+        "_residual_kernel",
+        lambda double_precision: (
+            lambda grid, block, args: launches.append(
+                (double_precision, grid, block, args)
+            )
+        ),
+    )
+
+    max_rows = 256
+    max_cols = max_int32
+    at_limit_spectrum = SimpleNamespace(
+        dtype=np.dtype(np.complex64),
+        ndim=2,
+        shape=(max_rows, max_cols),
+        size=max_rows * max_cols,
+        flags=SimpleNamespace(c_contiguous=True),
+    )
+    at_limit_frequencies = SimpleNamespace(
+        dtype=np.dtype(np.float64),
+        shape=(max_cols,),
+        flags=SimpleNamespace(c_contiguous=True),
+    )
+    at_limit_parameters = np.zeros(
+        max_rows * BLOCK_PARAMETERS_DTYPE.itemsize, dtype=np.uint8
+    )
+
+    result = apply_residual_phase(
+        at_limit_spectrum, at_limit_parameters, at_limit_frequencies, np
+    )
+    assert result is at_limit_spectrum
+    assert len(launches) == 1
+    assert launches[0][1] == (max_int32,)
+    assert launches[0][2] == (256,)
+    assert launches[0][3][3] == np.int64(max_rows * max_cols)
+    assert launches[0][3][4] == np.int32(max_cols)
+
+    over_rows = 512
+    over_cols = 2**30
+    over_limit_spectrum = SimpleNamespace(
+        dtype=np.dtype(np.complex64),
+        ndim=2,
+        shape=(over_rows, over_cols),
+        size=over_rows * over_cols,
+        flags=SimpleNamespace(c_contiguous=True),
+    )
+    over_limit_frequencies = SimpleNamespace(
+        dtype=np.dtype(np.float64),
+        shape=(over_cols,),
+        flags=SimpleNamespace(c_contiguous=True),
+    )
+    over_limit_parameters = np.zeros(
+        over_rows * BLOCK_PARAMETERS_DTYPE.itemsize, dtype=np.uint8
+    )
+
+    with pytest.raises(ValueError, match="CUDA grid range"):
+        apply_residual_phase(
+            over_limit_spectrum,
+            over_limit_parameters,
+            over_limit_frequencies,
+            np,
+        )
+    assert len(launches) == 1
+
+
+@pytest.mark.parametrize(
+    ("shape", "dtype", "expected_double", "expected_grid"),
+    [
+        ((2, 4), np.complex64, False, (1,)),
+        ((2, 4), np.complex128, True, (1,)),
+        ((1, 256), np.complex64, False, (1,)),
+        ((1, 257), np.complex64, False, (2,)),
+    ],
+    ids=["complex64", "complex128", "exact-block-256", "next-block-257"],
+)
+def test_raw_residual_launches_valid_contiguous_spectrum(
+    shape, dtype, expected_double, expected_grid, monkeypatch
+):
+    launches = []
+    monkeypatch.setattr(
+        gpu_kernels,
+        "_residual_kernel",
+        lambda double_precision: (
+            lambda grid, block, args: launches.append(
+                (double_precision, grid, block, args)
+            )
+        ),
+    )
+    spectrum = np.ones(shape, dtype=dtype)
+    parameters = np.zeros(
+        shape[0] * BLOCK_PARAMETERS_DTYPE.itemsize, dtype=np.uint8
+    )
+    frequencies = np.arange(shape[1], dtype=np.float64)
+
+    result = apply_residual_phase(spectrum, parameters, frequencies, np)
+
+    assert result is spectrum
+    assert len(launches) == 1
+    double_precision, grid, block, args = launches[0]
+    assert double_precision is expected_double
+    assert grid == expected_grid
+    assert block == (256,)
+    assert args[0] is spectrum
+    assert args[1] is parameters
+    assert args[2] is frequencies
+    assert args[3] == np.int64(spectrum.size)
+    assert args[4] == np.int32(shape[1])
+
+
 @pytest.mark.gpu
 @pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
 def test_raw_residual_kernel_matches_vectorized_reference(dtype):

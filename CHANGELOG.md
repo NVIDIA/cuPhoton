@@ -74,6 +74,10 @@
 - Use the shared `cuphoton xbeam` CLI for correlation, VDIF inspection,
   sidecar creation and radio shard merging. See the
   [xBeam guide](docs/xbeam/README.md) for installation and examples.
+- Reject non-contiguous spectra with `TypeError` in `apply_residual_phase`
+  before launching the in-place CUDA kernel, validate kernel integer and
+  grid bounds, and skip the launch on empty spectra instead of issuing a
+  zero-block grid.
 
 ### xDR
 
