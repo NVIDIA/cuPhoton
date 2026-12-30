@@ -96,6 +96,7 @@ if build_xfit or build_imaging:
         )
         imaging.depends = [
             str(source / "imaging_api.h"),
+            str(source / "imaging_bounds.h"),
             *(str(source / f"{unit}.cu") for unit in units),
         ]
         highest = int(imaging.architectures[-1].removesuffix("a"))

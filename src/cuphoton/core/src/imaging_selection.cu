@@ -4,6 +4,7 @@
  */
 
 #include "imaging_api.h"
+#include "imaging_bounds.h"
 #include <cub/cub.cuh>
 #include <thrust/iterator/counting_iterator.h>
 #include <algorithm>
@@ -28,7 +29,8 @@ __global__ void validity(
     int* count,
     double* sortable,
     int size) {
-    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    const std::int64_t i =
+        static_cast<std::int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
     if (i >= size) {
         return;
     }
@@ -112,8 +114,9 @@ __global__ void highpass_kernel(
     int height,
     int width,
     int filter) {
-    const int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i >= height * width) {
+    const std::int64_t i =
+        static_cast<std::int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (i >= static_cast<std::int64_t>(height) * width) {
         return;
     }
     if (!valid[i]) {
@@ -121,7 +124,8 @@ __global__ void highpass_kernel(
         sortable[i] = CUDART_INF;
         return;
     }
-    const int y = i / width, x = i % width, radius = filter / 2;
+    const int y = static_cast<int>(i / width), x = static_cast<int>(i % width),
+              radius = filter / 2;
     const double fill = valid_count % 2
         ? sorted[valid_count / 2]
         : (sorted[valid_count / 2 - 1] + sorted[valid_count / 2]) / 2.0;
@@ -159,11 +163,12 @@ __global__ void peak_kernel(
     int height,
     int width,
     int filter) {
-    const int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i >= height * width) {
+    const std::int64_t i =
+        static_cast<std::int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (i >= static_cast<std::int64_t>(height) * width) {
         return;
     }
-    const int y = i / width, x = i % width;
+    const int y = static_cast<int>(i / width), x = static_cast<int>(i % width);
     bool keep = valid[i] && highpass[i] > *threshold;
     const int radius = filter / 2;
     if (keep) {
@@ -263,24 +268,35 @@ __global__ void score_kernel(
 }
 
 __global__ void stamp_bits(
-    const std::int64_t* boxes, int count, unsigned int* bits, int width) {
-    const int box = blockIdx.x;
+    const std::int64_t* boxes,
+    std::int64_t count,
+    unsigned int* bits,
+    std::int64_t width) {
+    const std::int64_t box = blockIdx.x;
     if (box >= count) {
         return;
     }
-    const auto* bounds = boxes + 4 * box;
-    const int height = bounds[1] - bounds[0], span = bounds[3] - bounds[2];
-    for (int pixel = threadIdx.x; pixel < height * span; pixel += blockDim.x) {
-        const int index =
-            (bounds[0] + pixel / span) * width + bounds[2] + pixel % span;
-        atomicOr(bits + index / 32, 1U << (index % 32));
+    const auto* bounds = boxes + stamp_box_offset(box);
+    std::int64_t span = 0;
+    const std::int64_t total_pixels = stamp_tile_pixels(bounds, span);
+    for (std::int64_t pixel = threadIdx.x; pixel < total_pixels;
+        pixel += blockDim.x) {
+        const std::int64_t index =
+            stamp_pixel_index(bounds, span, width, pixel);
+        atomicOr(
+            bits + static_cast<std::size_t>(index / 32),
+            1U << static_cast<unsigned int>(index % 32));
     }
 }
 
-__global__ void expand_bits(const unsigned int* bits, bool* output, int size) {
-    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+__global__ void expand_bits(
+    const unsigned int* bits, bool* output, std::int64_t size) {
+    const std::int64_t i =
+        static_cast<std::int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
     if (i < size) {
-        output[i] = (bits[i / 32] >> (i % 32)) & 1U;
+        output[i] = (bits[static_cast<std::size_t>(i / 32)]
+                        >> static_cast<unsigned int>(i % 32))
+            & 1U;
     }
 }
 
@@ -358,7 +374,7 @@ PyObject* selection_candidates(PyObject*, PyObject* arguments) {
             }
             const int size = image.size, height = image.shape[0],
                       width = image.shape[1];
-            const int blocks = (size + 255) / 256;
+            const unsigned int blocks = grid_blocks_1d(image.size, 256);
             DeviceBuffer<bool> valid(size), peaks(size);
             DeviceBuffer<double> sortable(size), sorted(size), highpass(size),
                 threshold(1);
@@ -379,14 +395,15 @@ PyObject* selection_candidates(PyObject*, PyObject* arguments) {
                 sizeof(int),
                 cudaMemcpyDeviceToHost,
                 stream.stream));
-            stream.finish();
+            stream.sync();
             if (!valid_count) {
                 throw std::invalid_argument(
                     "no finite pixels remain for compact-source selection");
             }
             sort_values(sortable.get(), sorted.get(), size, stream.stream);
             // Smaller blocks bound the local storage used by median windows.
-            const int highpass_blocks = (size + 127) / 128;
+            const unsigned int highpass_blocks =
+                grid_blocks_1d(image.size, 128);
 #define HIGHPASS(CAPACITY)                                                     \
     highpass_kernel<CAPACITY><<<highpass_blocks, 128, 0, stream.stream>>>(     \
         image.data<double>(),                                                  \
@@ -449,7 +466,7 @@ PyObject* selection_candidates(PyObject*, PyObject* arguments) {
                 sizeof(int),
                 cudaMemcpyDeviceToHost,
                 stream.stream));
-            stream.finish();
+            stream.sync();
             if (!peak_count) {
                 throw std::invalid_argument(
                     "no compact-source peaks found for the requested mask");
@@ -513,7 +530,7 @@ PyObject* selection_candidates(PyObject*, PyObject* arguments) {
                 sizeof(double),
                 cudaMemcpyDeviceToHost,
                 stream.stream));
-            stream.finish();
+            stream.sync();
             if (!candidate_count) {
                 throw std::invalid_argument(
                     "no valid compact-source stamps remain after finite-mask filtering");
@@ -554,7 +571,8 @@ PyObject* stamp_mask(PyObject*, PyObject* arguments) {
         Array boxes(boxes_object), mask(mask_object);
         boxes.require('i', 8, 2);
         mask.require('b', 1, 2, true);
-        if (boxes.shape[1] != 4 || mask.size > INT_MAX) {
+        if (boxes.shape[1] != 4 || boxes.shape[0] > INT_MAX
+            || mask.size > INT_MAX) {
             throw std::invalid_argument("invalid stamp-mask dimensions");
         }
         std::vector<std::int64_t> host_boxes(boxes.size);
@@ -562,13 +580,15 @@ PyObject* stamp_mask(PyObject*, PyObject* arguments) {
         StreamGuard stream(stream_value);
         boxes.wait(stream.stream);
         mask.wait(stream.stream);
-        check(cudaMemcpyAsync(
-            host_boxes.data(),
-            boxes.pointer,
-            boxes.size * sizeof(std::int64_t),
-            cudaMemcpyDeviceToHost,
-            stream.stream));
-        stream.finish();
+        if (boxes.size) {
+            check(cudaMemcpyAsync(
+                host_boxes.data(),
+                boxes.pointer,
+                static_cast<std::size_t>(boxes.size) * sizeof(std::int64_t),
+                cudaMemcpyDeviceToHost,
+                stream.stream));
+            stream.sync();
+        }
         for (std::size_t i = 0; i < host_boxes.size(); i += 4) {
             if (host_boxes[i] < 0 || host_boxes[i + 1] > mask.shape[0]
                 || host_boxes[i + 2] < 0 || host_boxes[i + 3] > mask.shape[1]
@@ -578,18 +598,29 @@ PyObject* stamp_mask(PyObject*, PyObject* arguments) {
                     "stamp bounds lie outside the mask");
             }
         }
-        DeviceBuffer<unsigned int> bits((mask.size + 31) / 32);
-        check(cudaMemsetAsync(
-            bits.get(), 0, bits.count * sizeof(unsigned int), stream.stream));
-        if (boxes.shape[0]) {
-            stamp_bits<<<boxes.shape[0], 256, 0, stream.stream>>>(
+        DeviceBuffer<unsigned int> bits(
+            static_cast<std::size_t>((mask.size + 31) / 32));
+        if (bits.count) {
+            check(cudaMemsetAsync(
+                bits.get(),
+                0,
+                bits.count * sizeof(unsigned int),
+                stream.stream));
+        }
+        if (boxes.shape[0] && mask.size) {
+            stamp_bits<<<
+                static_cast<unsigned int>(boxes.shape[0]),
+                256,
+                0,
+                stream.stream>>>(
                 boxes.data<std::int64_t>(),
                 boxes.shape[0],
                 bits.get(),
                 mask.shape[1]);
         }
         if (mask.size) {
-            expand_bits<<<(mask.size + 255) / 256, 256, 0, stream.stream>>>(
+            const unsigned int blocks = grid_blocks_1d(mask.size, 256);
+            expand_bits<<<blocks, 256, 0, stream.stream>>>(
                 bits.get(), mask.data<bool>(), mask.size);
         }
         stream.finish();

@@ -751,7 +751,7 @@ PyObject* accumulate_spatial_qr(PyObject*, PyObject* arguments) {
                     sizeof(host_info),
                     cudaMemcpyDeviceToHost,
                     stream.stream));
-                check(cudaStreamSynchronize(stream.stream));
+                stream.sync();
                 if (host_info[2]) {
                     throw std::invalid_argument(
                         "combined fit row scales must be finite and positive");
