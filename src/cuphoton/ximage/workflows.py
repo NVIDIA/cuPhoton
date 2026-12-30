@@ -79,7 +79,11 @@ def run_psf_solve(
         )
     if config.method == "mm" and config.loss != "L2":
         raise ValueError("method='mm' supports only loss='L2'")
-    paths = create_run_paths(config.output, f"psf-{config.method}")
+    paths = create_run_paths(
+        config.output,
+        f"psf-{config.method}",
+        protected_paths=(config_path, config.data.base),
+    )
     loaded_bundle = None
     try:
         backend = get_backend(config.backend)
@@ -153,7 +157,7 @@ def run_psf_solve(
         write_summary(paths.summary_path, summary)
         final_run_dir = finalize_run_paths(paths)
         return WorkflowResult(final_run_dir, summary)
-    except Exception:
+    except BaseException:
         cleanup_failed_run(paths)
         raise
     finally:
@@ -194,7 +198,14 @@ def run_reconstruction(
             "Reconstruction config must specify an algorithm or use "
             "a CLI subcommand that sets one."
         )
-    paths = create_run_paths(config.output, f"reconstruct-{config.algorithm}")
+    protected_paths = [config_path, config.data.base]
+    if config.psf_path is not None:
+        protected_paths.append(config.psf_path)
+    paths = create_run_paths(
+        config.output,
+        f"reconstruct-{config.algorithm}",
+        protected_paths=protected_paths,
+    )
     loaded_bundle = None
     try:
         workflow_timings: dict[str, float] = {}
@@ -288,7 +299,7 @@ def run_reconstruction(
         write_summary(paths.summary_path, summary)
         final_run_dir = finalize_run_paths(paths)
         return WorkflowResult(final_run_dir, summary)
-    except Exception:
+    except BaseException:
         cleanup_failed_run(paths)
         raise
     finally:

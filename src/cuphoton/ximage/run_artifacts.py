@@ -10,6 +10,8 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -35,7 +37,42 @@ class RunPaths:
     is_staging: bool
 
 
-def create_run_paths(output: OutputConfig, operation: str) -> RunPaths:
+def _paths_overlap(first: Path, second: Path) -> bool:
+    return first.is_relative_to(second) or second.is_relative_to(first)
+
+
+def _reject_overlapping_inputs(
+    final_run_dir: Path,
+    protected_paths: Iterable[Path] | None,
+) -> None:
+    if not protected_paths:
+        return
+    resolved_target = final_run_dir.resolve()
+    for raw_path in protected_paths:
+        expanded = Path(raw_path).expanduser()
+        resolved_input = expanded.resolve()
+        if _paths_overlap(resolved_target, resolved_input):
+            raise ValueError(
+                f"Run directory {resolved_target} overlaps input path "
+                f"{resolved_input}"
+            )
+        cur = Path(os.path.abspath(expanded))
+        while cur.name:
+            candidate = cur.parent.resolve() / cur.name
+            if candidate.is_relative_to(resolved_target):
+                raise ValueError(
+                    f"Run directory {resolved_target} overlaps input path "
+                    f"{candidate}"
+                )
+            cur = cur.parent
+
+
+def create_run_paths(
+    output: OutputConfig,
+    operation: str,
+    *,
+    protected_paths: Iterable[Path] | None = None,
+) -> RunPaths:
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     name = OutputConfig.require_run_name(
         output.name or f"{operation}-{stamp}"
@@ -45,6 +82,7 @@ def create_run_paths(output: OutputConfig, operation: str) -> RunPaths:
     final_run_dir = output_root / name
     if final_run_dir.is_symlink():
         raise ValueError("Run directory must not be a symbolic link")
+    _reject_overlapping_inputs(final_run_dir, protected_paths)
     target_existed = final_run_dir.exists()
     if target_existed and not final_run_dir.is_dir():
         raise ValueError(f"Run path is not a directory: {final_run_dir}")
@@ -82,9 +120,43 @@ def finalize_run_paths(paths: RunPaths) -> Path:
             or paths.run_dir.resolve().parent != paths.final_run_dir.parent
         ):
             raise ValueError("Run overwrite target changed outside its root")
-        if paths.final_run_dir.exists():
-            shutil.rmtree(paths.final_run_dir)
-        paths.run_dir.rename(paths.final_run_dir)
+        if paths.final_run_dir.exists() and not paths.final_run_dir.is_dir():
+            raise ValueError(
+                f"Run path is not a directory: {paths.final_run_dir}"
+            )
+        backup_root: Path | None = None
+        previous_run: Path | None = None
+        installed = False
+        try:
+            if paths.final_run_dir.exists():
+                backup_root = Path(
+                    tempfile.mkdtemp(
+                        prefix=f".{paths.final_run_dir.name}.bak-",
+                        dir=paths.final_run_dir.parent,
+                    )
+                )
+                previous_run = backup_root / "previous"
+                paths.final_run_dir.rename(previous_run)
+            try:
+                paths.run_dir.rename(paths.final_run_dir)
+            except BaseException as install_exc:
+                if previous_run is not None and previous_run.exists():
+                    try:
+                        previous_run.rename(paths.final_run_dir)
+                    except OSError as rollback_exc:
+                        raise OSError(
+                            f"Failed to install {paths.final_run_dir} "
+                            f"({install_exc}) and failed to restore previous "
+                            f"run ({rollback_exc}); backup retained at "
+                            f"{previous_run}"
+                        ) from rollback_exc
+                raise
+            installed = True
+        finally:
+            if backup_root is not None and (
+                installed or previous_run is None or not previous_run.exists()
+            ):
+                shutil.rmtree(backup_root, ignore_errors=True)
         return paths.final_run_dir
     return paths.run_dir
 
