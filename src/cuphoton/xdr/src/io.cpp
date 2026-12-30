@@ -548,6 +548,34 @@ NativeHduPlan plan_image_hdu(
     return hdu;
 }
 
+std::int32_t checked_tile_i32(std::int64_t value, const char* name) {
+    if (value < 0
+        || value > static_cast<std::int64_t>(
+               std::numeric_limits<std::int32_t>::max())) {
+        throw std::invalid_argument(
+            std::string("FITS tile ") + name
+            + " exceeds supported int32 range");
+    }
+    return static_cast<std::int32_t>(value);
+}
+
+std::int64_t checked_tile_bytes(
+    std::int64_t height, std::int64_t width, int itemsize) {
+    if (height <= 0 || width <= 0 || itemsize <= 0) {
+        throw std::invalid_argument(
+            "FITS tile dimensions and itemsize must be positive");
+    }
+    const auto max_i64 = std::numeric_limits<std::int64_t>::max();
+    if (height > max_i64 / width) {
+        throw std::invalid_argument("FITS tile pixel count exceeds int64");
+    }
+    const auto pixels = height * width;
+    if (pixels > max_i64 / static_cast<std::int64_t>(itemsize)) {
+        throw std::invalid_argument("FITS tile byte size exceeds int64");
+    }
+    return pixels * static_cast<std::int64_t>(itemsize);
+}
+
 void build_tile_grid_2d(
     NativeHduPlan& hdu,
     std::int64_t H,
@@ -555,6 +583,10 @@ void build_tile_grid_2d(
     std::int64_t th,
     std::int64_t tw,
     const SectionSpec& section) {
+    if (H <= 0 || W <= 0 || th <= 0 || tw <= 0) {
+        throw std::invalid_argument(
+            "ZNAXIS1/ZNAXIS2 and ZTILE1/ZTILE2 must be positive");
+    }
     std::int64_t roi_r0 = 0;
     std::int64_t roi_r1 = H;
     std::int64_t roi_c0 = 0;
@@ -573,34 +605,68 @@ void build_tile_grid_2d(
 
     hdu.out_h = roi_r1 - roi_r0;
     hdu.out_w = roi_c1 - roi_c0;
-    const auto n_cols_in_grid = (W + tw - 1) / tw;
+    if (roi_r0 >= roi_r1 || roi_c0 >= roi_c1) {
+        return;
+    }
+    const auto max_i32 =
+        static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max());
+    if (hdu.out_h > max_i32 || hdu.out_w > max_i32) {
+        throw std::invalid_argument(
+            "FITS output dimensions exceed supported int32 range");
+    }
+    const auto max_i64 = std::numeric_limits<std::int64_t>::max();
+    const auto n_rows_in_grid = (H - 1) / th + 1;
+    const auto n_cols_in_grid = (W - 1) / tw + 1;
+    if (n_rows_in_grid > max_i64 / n_cols_in_grid) {
+        throw std::invalid_argument("FITS tile grid size exceeds int64");
+    }
 
-    for (std::int64_t tr0 = 0; tr0 < H; tr0 += th) {
+    const auto r_tile_start = (roi_r0 / th) * th;
+    const auto c_tile_start = (roi_c0 / tw) * tw;
+    for (std::int64_t tr0 = r_tile_start; tr0 < roi_r1;) {
         const auto t_h_full = std::min(th, H - tr0);
-        for (std::int64_t tc0 = 0; tc0 < W; tc0 += tw) {
+        const auto inter_r0 = std::max(tr0, roi_r0);
+        const auto inter_r1 = std::min(tr0 + t_h_full, roi_r1);
+        for (std::int64_t tc0 = c_tile_start; tc0 < roi_c1;) {
             const auto t_w_full = std::min(tw, W - tc0);
-            const auto inter_r0 = std::max(tr0, roi_r0);
-            const auto inter_r1 = std::min(tr0 + t_h_full, roi_r1);
             const auto inter_c0 = std::max(tc0, roi_c0);
             const auto inter_c1 = std::min(tc0 + t_w_full, roi_c1);
-            if (inter_r0 >= inter_r1 || inter_c0 >= inter_c1) {
-                continue;
+            if (inter_r0 < inter_r1 && inter_c0 < inter_c1) {
+                const auto row_i = (tr0 / th) * n_cols_in_grid + (tc0 / tw);
+                const auto out_bytes =
+                    checked_tile_bytes(t_h_full, t_w_full, hdu.itemsize);
+                const auto orig_r =
+                    checked_tile_i32(inter_r0 - roi_r0, "origin row");
+                const auto orig_c =
+                    checked_tile_i32(inter_c0 - roi_c0, "origin column");
+                const auto height =
+                    checked_tile_i32(inter_r1 - inter_r0, "height");
+                const auto width =
+                    checked_tile_i32(inter_c1 - inter_c0, "width");
+                const auto src_r =
+                    checked_tile_i32(inter_r0 - tr0, "source row offset");
+                const auto src_c =
+                    checked_tile_i32(inter_c0 - tc0, "source column offset");
+                const auto full_w = checked_tile_i32(t_w_full, "full width");
+                hdu.tile_idx.push_back(row_i);
+                hdu.origins_r.push_back(orig_r);
+                hdu.origins_c.push_back(orig_c);
+                hdu.heights.push_back(height);
+                hdu.widths.push_back(width);
+                hdu.out_bytes.push_back(out_bytes);
+                hdu.src_off_r.push_back(src_r);
+                hdu.src_off_c.push_back(src_c);
+                hdu.tile_full_w.push_back(full_w);
             }
-            const auto row_i = (tr0 / th) * n_cols_in_grid + (tc0 / tw);
-            hdu.tile_idx.push_back(row_i);
-            hdu.origins_r.push_back(
-                static_cast<std::int32_t>(inter_r0 - roi_r0));
-            hdu.origins_c.push_back(
-                static_cast<std::int32_t>(inter_c0 - roi_c0));
-            hdu.heights.push_back(
-                static_cast<std::int32_t>(inter_r1 - inter_r0));
-            hdu.widths.push_back(
-                static_cast<std::int32_t>(inter_c1 - inter_c0));
-            hdu.out_bytes.push_back(t_h_full * t_w_full * hdu.itemsize);
-            hdu.src_off_r.push_back(static_cast<std::int32_t>(inter_r0 - tr0));
-            hdu.src_off_c.push_back(static_cast<std::int32_t>(inter_c0 - tc0));
-            hdu.tile_full_w.push_back(static_cast<std::int32_t>(t_w_full));
+            if (tc0 >= roi_c1 - t_w_full) {
+                break;
+            }
+            tc0 += tw;
         }
+        if (tr0 >= roi_r1 - t_h_full) {
+            break;
+        }
+        tr0 += th;
     }
 }
 

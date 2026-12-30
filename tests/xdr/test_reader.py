@@ -581,3 +581,496 @@ def test_read_completion_requires_io_before_cuda_wait(io_complete):
         with pytest.raises(RuntimeError, match="GDS I/O completes"):
             completion.synchronize()
         assert waits == []
+
+
+@pytest.mark.parametrize(
+    ("data_shape", "tile_shape", "section", "match"),
+    [
+        (
+            (0, 16),
+            (4, 4),
+            None,
+            "all dimensions must be positive",
+        ),
+        (
+            (16, 16),
+            (-1, 4),
+            None,
+            "all dimensions must be positive",
+        ),
+        (
+            (1, 2**31 + 1),
+            (1, 16384),
+            None,
+            "output dimensions exceed supported int32 range",
+        ),
+        (
+            (2**31 + 1, 1),
+            (16384, 1),
+            None,
+            "output dimensions exceed supported int32 range",
+        ),
+        (
+            (2**32, 2**32),
+            (1, 1),
+            (slice(0, 1), slice(0, 1)),
+            "tile grid size exceeds int64",
+        ),
+        (
+            (1, 2**31 + 1),
+            (1, 2**31 + 1),
+            (slice(0, 1), slice(0, 1)),
+            "tile full width exceeds supported int32 range",
+        ),
+        (
+            (2**31 + 1, 1),
+            (2**31 + 1, 1),
+            (slice(2**31, 2**31 + 1), slice(0, 1)),
+            "tile source row offset exceeds supported int32 range",
+        ),
+        (
+            (2**31, 2**31),
+            (2**31, 2**31),
+            (slice(0, 1), slice(0, 1)),
+            "tile byte size exceeds int64",
+        ),
+    ],
+)
+def test_tile_grid_2d_rejects_int32_and_int64_overflows(
+    data_shape, tile_shape, section, match
+):
+    comp_reader = object.__new__(GpuCompImageReader)
+    comp_reader.data_shape = data_shape
+    comp_reader.tile_shape = tile_shape
+    comp_reader.itemsize = 4
+    with pytest.raises(ValueError, match=match):
+        comp_reader._tile_grid_2d(section=section)
+
+
+def test_tile_grid_2d_allows_small_roi_across_int32_column_boundary():
+    comp_reader = object.__new__(GpuCompImageReader)
+    comp_reader.data_shape = (1, 2**31 + 1)
+    comp_reader.tile_shape = (1, 16384)
+    comp_reader.itemsize = 4
+    grid = comp_reader._tile_grid_2d(
+        section=(slice(0, 1), slice(2**31 - 8, 2**31 + 1))
+    )
+    (
+        tile_idx,
+        origins_r,
+        origins_c,
+        heights,
+        widths,
+        out_bytes,
+        sr,
+        sc,
+        shape,
+    ) = grid
+    assert shape == (1, 9)
+    np.testing.assert_array_equal(tile_idx, [131071, 131072])
+    np.testing.assert_array_equal(origins_r, [0, 0])
+    np.testing.assert_array_equal(origins_c, [0, 8])
+    np.testing.assert_array_equal(heights, [1, 1])
+    np.testing.assert_array_equal(widths, [8, 1])
+    np.testing.assert_array_equal(out_bytes, [16384 * 4, 4])
+    np.testing.assert_array_equal(sr, [0, 0])
+    np.testing.assert_array_equal(sc, [16384 - 8, 0])
+
+
+def test_tile_grid_2d_roi_planning_is_o_roi_on_large_unit_grid():
+    comp_reader = object.__new__(GpuCompImageReader)
+    comp_reader.data_shape = (2**31, 2**31)
+    comp_reader.tile_shape = (1, 1)
+    comp_reader.itemsize = 4
+    (
+        tile_idx,
+        origins_r,
+        origins_c,
+        heights,
+        widths,
+        out_bytes,
+        sr,
+        sc,
+        shape,
+    ) = comp_reader._tile_grid_2d(
+        section=(slice(2**31 - 2, 2**31), slice(2**31 - 2, 2**31))
+    )
+    assert shape == (2, 2)
+    base = (2**31 - 2) * (2**31) + (2**31 - 2)
+    np.testing.assert_array_equal(
+        tile_idx,
+        [base, base + 1, base + 2**31, base + 2**31 + 1],
+    )
+    np.testing.assert_array_equal(origins_r, [0, 0, 1, 1])
+    np.testing.assert_array_equal(origins_c, [0, 1, 0, 1])
+    np.testing.assert_array_equal(heights, [1, 1, 1, 1])
+    np.testing.assert_array_equal(widths, [1, 1, 1, 1])
+    np.testing.assert_array_equal(out_bytes, [4, 4, 4, 4])
+    np.testing.assert_array_equal(sr, [0, 0, 0, 0])
+    np.testing.assert_array_equal(sc, [0, 0, 0, 0])
+
+
+def test_prepare_plan_populates_tile_full_widths_for_roi():
+    comp_reader = object.__new__(GpuCompImageReader)
+    comp_reader.data_shape = (4, 10)
+    comp_reader.tile_shape = (2, 4)
+    comp_reader.itemsize = 4
+    comp_reader.compression_type = "GZIP_2"
+    comp_reader.dtype_char = "i4"
+    comp_reader.zbitpix = 32
+    comp_reader.quantized = False
+    comp_reader.abs_offsets = np.arange(6, dtype=np.int64) * 100
+    comp_reader.lengths = np.full(6, 32, dtype=np.int64)
+
+    plan = comp_reader.prepare_plan(section=(slice(1, 4), slice(3, 10)))
+    assert plan["out_shape"] == (3, 7)
+    np.testing.assert_array_equal(plan["tile_idx"], [0, 1, 2, 3, 4, 5])
+    np.testing.assert_array_equal(plan["tile_full_w"], [4, 4, 2, 4, 4, 2])
+    assert plan["tile_full_w"].dtype == np.int32
+    np.testing.assert_array_equal(plan["out_bytes"], [32, 32, 16, 32, 32, 16])
+
+
+def _install_fake_cupy(monkeypatch):
+    from cuphoton.xdr import kernels
+
+    launches = []
+    sources = {}
+
+    class SpyKernel:
+        def __init__(self, src, name):
+            self.name = name
+            sources[name] = src
+
+        def __call__(self, grid, block, args):
+            launches.append((self.name, grid, block, args))
+
+    fake_cupy = SimpleNamespace(
+        RawKernel=SpyKernel,
+        int32=np.int32,
+        int64=np.int64,
+        float32=np.float32,
+        float64=np.float64,
+    )
+    monkeypatch.setitem(sys.modules, "cupy", fake_cupy)
+    for fn in (
+        kernels._scatter_tiles_2d_kernel,
+        kernels._scatter_native_tiles_2d_kernel,
+        kernels._unshuffle_gzip2_kernel,
+        kernels._dequantize_int_to_float_kernel,
+    ):
+        fn.cache_clear()
+    return kernels, launches, sources
+
+
+def _clear_kernel_caches(kernels):
+    for fn in (
+        kernels._scatter_tiles_2d_kernel,
+        kernels._scatter_native_tiles_2d_kernel,
+        kernels._unshuffle_gzip2_kernel,
+        kernels._dequantize_int_to_float_kernel,
+    ):
+        fn.cache_clear()
+
+
+def test_xdr_kernels_skip_zero_tile_launches_and_use_64bit_indexing(
+    monkeypatch,
+):
+    kernels, launches, sources = _install_fake_cupy(monkeypatch)
+    try:
+        empty_i64 = np.empty(0, dtype=np.int64)
+        empty_i32 = np.empty(0, dtype=np.int32)
+        empty_f64 = np.empty(0, dtype=np.float64)
+        empty_u8 = np.empty(0, dtype=np.uint8)
+        out_i4 = np.empty((2, 2), dtype=np.int32)
+        out_f4 = np.empty((2, 2), dtype=np.float32)
+
+        kernels.scatter_tiles_2d(
+            empty_u8,
+            out_i4,
+            empty_i64,
+            empty_i64,
+            empty_i32,
+            empty_i32,
+            empty_i32,
+            empty_i32,
+            empty_i32,
+            empty_i32,
+            empty_i32,
+            4,
+            shuffled=True,
+        )
+        kernels.scatter_native_tiles_2d(
+            empty_u8,
+            out_i4,
+            empty_i64,
+            empty_i32,
+            empty_i32,
+            empty_i32,
+            empty_i32,
+            empty_i32,
+            empty_i32,
+            empty_i32,
+            4,
+        )
+        kernels.unshuffle_gzip2_tiles(
+            empty_u8, empty_u8, empty_i64, empty_i64, 4
+        )
+        kernels.dequantize_int_to_float(
+            out_i4,
+            out_f4,
+            empty_i32,
+            empty_i32,
+            empty_i32,
+            empty_i32,
+            empty_f64,
+            empty_f64,
+        )
+        assert launches == []
+
+        # Verify non-empty launches pass exact 64-bit scalar types and order.
+        tiles_u8 = np.empty(16, dtype=np.uint8)
+        interleaved_u8 = np.empty(16, dtype=np.uint8)
+        one_i64 = np.array([0], dtype=np.int64)
+        len_i64 = np.array([16], dtype=np.int64)
+        one_i32 = np.array([0], dtype=np.int32)
+        dim_i32 = np.array([2], dtype=np.int32)
+        one_f64 = np.array([1.0], dtype=np.float64)
+        guard = (100, 200, 300)
+
+        kernels.scatter_tiles_2d(
+            tiles_u8,
+            out_i4,
+            one_i64,
+            len_i64,
+            one_i32,
+            one_i32,
+            dim_i32,
+            dim_i32,
+            one_i32,
+            one_i32,
+            dim_i32,
+            4,
+            shuffled=True,
+            decode_guard=guard,
+        )
+        kernels.scatter_native_tiles_2d(
+            tiles_u8,
+            out_i4,
+            one_i64,
+            one_i32,
+            one_i32,
+            dim_i32,
+            dim_i32,
+            one_i32,
+            one_i32,
+            dim_i32,
+            4,
+        )
+        kernels.unshuffle_gzip2_tiles(
+            tiles_u8, interleaved_u8, one_i64, len_i64, 4
+        )
+        kernels.dequantize_int_to_float(
+            out_i4,
+            out_f4,
+            one_i32,
+            one_i32,
+            dim_i32,
+            dim_i32,
+            one_f64,
+            one_f64,
+            decode_guard=guard,
+        )
+
+        assert len(launches) == 4
+        name, grid, block, args = launches[0]
+        assert name == "scatter_fits_tiles_4_1_1"
+        assert grid == (1,) and block == (256,)
+        assert len(args) == 18
+        assert type(args[1]) is np.int64 and args[1] == 16
+        assert type(args[3]) is np.int64 and args[3] == 2
+        assert type(args[4]) is np.int64 and args[4] == 2
+        assert type(args[14]) is np.int64 and args[14] == 8
+        assert [type(a) for a in args[15:]] == [np.uint64] * 3
+        assert tuple(int(a) for a in args[15:]) == guard
+
+        name, grid, block, args = launches[1]
+        assert name == "scatter_tiles_4"
+        assert grid == (1,) and block == (256,)
+        assert len(args) == 14
+        assert type(args[1]) is np.int64 and args[1] == 16
+        assert type(args[3]) is np.int64 and args[3] == 2
+        assert type(args[4]) is np.int64 and args[4] == 2
+        assert type(args[13]) is np.int64 and args[13] == 8
+
+        name, grid, block, args = launches[2]
+        assert name == "unshuffle_gzip2_4"
+        assert grid == (1,) and block == (256,)
+        assert len(args) == 5
+        assert type(args[2]) is np.int64 and args[2] == 16
+
+        name, grid, block, args = launches[3]
+        assert name == "dequantize_tiles_i4_f4_1"
+        assert grid == (1,) and block == (256,)
+        assert len(args) == 14
+        assert type(args[2]) is np.int64 and args[2] == 2
+        assert type(args[3]) is np.int64 and args[3] == 2
+        assert type(args[10]) is np.int64 and args[10] == 2
+        assert [type(a) for a in args[11:]] == [np.uint64] * 3
+        assert tuple(int(a) for a in args[11:]) == guard
+
+        # Verify generated CUDA sources use 64-bit indexing and bounds.
+        for name, src in sources.items():
+            if name.startswith(("scatter_", "dequantize_")):
+                assert "const long long total = h * w;" in src
+                assert "for (long long i = threadIdx.x; i < total;" in src
+                assert "r0 + h > out_height" in src
+                assert "c0 + w > out_width" in src
+            if name.startswith("scatter_fits_tiles_"):
+                assert "src_off > tiles_nbytes - src_len" in src
+                assert "max_src_linear >= n_pixels" in src
+            if name.startswith("scatter_tiles_"):
+                assert (
+                    "avail_pixels = (tiles_nbytes - src_off) / ITEMSIZE;"
+                    in src
+                )
+                assert "max_src_linear >= avail_pixels" in src
+            if name.startswith("unshuffle_gzip2_"):
+                assert "off > nbytes - total" in src
+    finally:
+        _clear_kernel_caches(kernels)
+
+
+@pytest.mark.parametrize(
+    "wrapper_name",
+    [
+        "scatter_tiles_2d",
+        "scatter_native_tiles_2d",
+        "unshuffle_gzip2_tiles",
+        "dequantize_int_to_float",
+    ],
+)
+def test_xdr_kernels_reject_tile_count_above_cuda_grid_limit(
+    monkeypatch, wrapper_name
+):
+    kernels, launches, _ = _install_fake_cupy(monkeypatch)
+    try:
+        fake_tiles = SimpleNamespace(size=2**31)
+        empty_i64 = np.empty(0, dtype=np.int64)
+        empty_i32 = np.empty(0, dtype=np.int32)
+        empty_f64 = np.empty(0, dtype=np.float64)
+        empty_u8 = np.empty(0, dtype=np.uint8)
+        out_i4 = np.empty((2, 2), dtype=np.int32)
+        out_f4 = np.empty((2, 2), dtype=np.float32)
+
+        with pytest.raises(ValueError, match="exceeds CUDA grid limit"):
+            if wrapper_name == "scatter_tiles_2d":
+                kernels.scatter_tiles_2d(
+                    empty_u8,
+                    out_i4,
+                    fake_tiles,
+                    empty_i64,
+                    empty_i32,
+                    empty_i32,
+                    empty_i32,
+                    empty_i32,
+                    empty_i32,
+                    empty_i32,
+                    empty_i32,
+                    4,
+                    shuffled=False,
+                )
+            elif wrapper_name == "scatter_native_tiles_2d":
+                kernels.scatter_native_tiles_2d(
+                    empty_u8,
+                    out_i4,
+                    fake_tiles,
+                    empty_i32,
+                    empty_i32,
+                    empty_i32,
+                    empty_i32,
+                    empty_i32,
+                    empty_i32,
+                    empty_i32,
+                    4,
+                )
+            elif wrapper_name == "unshuffle_gzip2_tiles":
+                kernels.unshuffle_gzip2_tiles(
+                    empty_u8, empty_u8, fake_tiles, empty_i64, 4
+                )
+            else:
+                kernels.dequantize_int_to_float(
+                    out_i4,
+                    out_f4,
+                    fake_tiles,
+                    empty_i32,
+                    empty_i32,
+                    empty_i32,
+                    empty_f64,
+                    empty_f64,
+                )
+        assert launches == []
+    finally:
+        _clear_kernel_caches(kernels)
+
+
+def test_xdr_kernels_validate_output_strides_and_unshuffle_sizes(monkeypatch):
+    kernels, launches, _ = _install_fake_cupy(monkeypatch)
+    try:
+        one_i64 = np.array([0], dtype=np.int64)
+        len_i64 = np.array([16], dtype=np.int64)
+        one_i32 = np.array([0], dtype=np.int32)
+        tiles_u8 = np.empty(16, dtype=np.uint8)
+        base = np.empty((4, 4), dtype=np.int32)
+        neg_stride_out = base[::-1, :]
+        overlapping_row_out = np.lib.stride_tricks.as_strided(
+            base, shape=(2, 4), strides=(4, 4)
+        )
+        one_d_out = np.empty(4, dtype=np.int32)
+
+        for bad_out, match in [
+            (one_d_out, "output array must be 2D"),
+            (neg_stride_out, "output row stride"),
+            (overlapping_row_out, "output row stride"),
+        ]:
+            with pytest.raises(ValueError, match=match):
+                kernels.scatter_tiles_2d(
+                    tiles_u8,
+                    bad_out,
+                    one_i64,
+                    len_i64,
+                    one_i32,
+                    one_i32,
+                    one_i32,
+                    one_i32,
+                    one_i32,
+                    one_i32,
+                    one_i32,
+                    4,
+                    shuffled=False,
+                )
+            with pytest.raises(ValueError, match=match):
+                kernels.scatter_native_tiles_2d(
+                    tiles_u8,
+                    bad_out,
+                    one_i64,
+                    one_i32,
+                    one_i32,
+                    one_i32,
+                    one_i32,
+                    one_i32,
+                    one_i32,
+                    one_i32,
+                    4,
+                )
+
+        with pytest.raises(ValueError, match="must have the same size"):
+            kernels.unshuffle_gzip2_tiles(
+                np.empty(16, dtype=np.uint8),
+                np.empty(8, dtype=np.uint8),
+                one_i64,
+                len_i64,
+                4,
+            )
+        assert launches == []
+    finally:
+        _clear_kernel_caches(kernels)

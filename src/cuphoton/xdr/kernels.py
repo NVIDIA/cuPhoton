@@ -102,6 +102,34 @@ def _decode_guard_source(checked: bool) -> tuple[str, str]:
     )
 
 
+def _validate_tile_count(n_tiles: int) -> int:
+    if n_tiles > 2**31 - 1:
+        raise ValueError("FITS tile count exceeds CUDA grid limit")
+    return n_tiles
+
+
+def _validate_scatter_output(d_out, itemsize: int) -> int:
+    if d_out.ndim != 2:
+        raise ValueError("output array must be 2D")
+    pix_stride_out = int(d_out.strides[0])  # row stride in bytes
+    if d_out.strides[1] != itemsize:
+        raise ValueError("output pixels must be contiguous")
+    if pix_stride_out < 0 or (
+        d_out.shape[0] > 1 and pix_stride_out < d_out.shape[1] * itemsize
+    ):
+        raise ValueError(
+            "output row stride must be non-negative and cover row width"
+        )
+    return pix_stride_out
+
+
+_SCATTER_TILE_GEOM_GUARD = (
+    "if (r0 < 0 || c0 < 0 || h <= 0 || w <= 0 || sr < 0 || sc < 0\n"
+    "            || fw <= 0 || sc + w > fw || r0 + h > out_height\n"
+    "            || c0 + w > out_width || src_off < 0"
+)
+
+
 def scatter_tiles_2d(
     d_tiles_concat,
     d_out,
@@ -132,10 +160,10 @@ def scatter_tiles_2d(
     bytes are read without modification.
     """
 
-    pix_stride_out = d_out.strides[0]  # row stride in bytes
-    if d_out.strides[1] != itemsize:
-        raise ValueError("output pixels must be contiguous")
-    n_tiles = tile_byte_offsets.size
+    pix_stride_out = _validate_scatter_output(d_out, itemsize)
+    n_tiles = _validate_tile_count(int(tile_byte_offsets.size))
+    if n_tiles == 0:
+        return
 
     kern = _scatter_tiles_2d_kernel(
         itemsize, shuffled, decode_guard is not None
@@ -146,7 +174,10 @@ def scatter_tiles_2d(
         (threads_per_block,),
         (
             d_tiles_concat,
+            np.int64(d_tiles_concat.nbytes),
             d_out,
+            np.int64(d_out.shape[0]),
+            np.int64(d_out.shape[1]),
             tile_byte_offsets,
             tile_byte_lengths,
             tile_origins_row,
@@ -174,7 +205,10 @@ def _scatter_tiles_2d_kernel(
     extern "C" __global__
     void {name}(
         const unsigned char* __restrict__ tiles,
+        long long tiles_nbytes,
         unsigned char* __restrict__ out,
+        long long out_height,
+        long long out_width,
         const long long* __restrict__ tile_byte_offsets,
         const long long* __restrict__ tile_byte_lengths,
         const int* __restrict__ origins_row,
@@ -188,30 +222,40 @@ def _scatter_tiles_2d_kernel(
     ) {{
         const int t = blockIdx.x;
         {guard_body}
-        const int ITEMSIZE = {itemsize};
+        const long long ITEMSIZE = {itemsize};
         const long long src_off = tile_byte_offsets[t];
-        const long long n_pixels = tile_byte_lengths[t] / ITEMSIZE;
-        const int r0 = origins_row[t];
-        const int c0 = origins_col[t];
-        const int h  = tile_h[t];
-        const int w  = tile_w[t];
-        const int sr = src_off_row[t];
-        const int sc = src_off_col[t];
-        const int fw = tile_full_w[t];
-        const int total = h * w;
-        for (int i = threadIdx.x; i < total; i += blockDim.x) {{
-            int r = i / w;
-            int c = i - r * w;
-            int src_linear = (sr + r) * fw + (sc + c);
+        const long long src_len = tile_byte_lengths[t];
+        const long long r0 = origins_row[t];
+        const long long c0 = origins_col[t];
+        const long long h  = tile_h[t];
+        const long long w  = tile_w[t];
+        const long long sr = src_off_row[t];
+        const long long sc = src_off_col[t];
+        const long long fw = tile_full_w[t];
+        {_SCATTER_TILE_GEOM_GUARD} || src_len < 0
+            || src_len % ITEMSIZE != 0 || src_off > tiles_nbytes - src_len) {{
+            return;
+        }}
+        const long long n_pixels = src_len / ITEMSIZE;
+        const long long max_src_linear =
+            (sr + h - 1) * fw + (sc + w - 1);
+        if (max_src_linear >= n_pixels) {{
+            return;
+        }}
+        const long long total = h * w;
+        for (long long i = threadIdx.x; i < total; i += blockDim.x) {{
+            long long r = i / w;
+            long long c = i - r * w;
+            long long src_linear = (sr + r) * fw + (sc + c);
             unsigned char* dst_pix =
-                out + (long long)(r0 + r) * out_row_stride_bytes
-                + (long long)(c0 + c) * ITEMSIZE;
+                out + (r0 + r) * out_row_stride_bytes
+                + (c0 + c) * ITEMSIZE;
             #pragma unroll
-            for (int b = 0; b < ITEMSIZE; ++b) {{
-                const int source_byte = ITEMSIZE - 1 - b;
+            for (int b = 0; b < {itemsize}; ++b) {{
+                const long long source_byte = ITEMSIZE - 1 - b;
                 const long long byte_offset = {int(shuffled)}
-                    ? (long long)source_byte * n_pixels + src_linear
-                    : (long long)src_linear * ITEMSIZE + source_byte;
+                    ? source_byte * n_pixels + src_linear
+                    : src_linear * ITEMSIZE + source_byte;
                 dst_pix[b] = tiles[src_off + byte_offset];
             }}
         }}
@@ -244,10 +288,10 @@ def scatter_native_tiles_2d(
     equal to the crop widths.
     """
 
-    pix_stride_out = d_out.strides[0]  # row stride in bytes
-    if d_out.strides[1] != itemsize:
-        raise ValueError("output pixels must be contiguous")
-    n_tiles = tile_byte_offsets.size
+    pix_stride_out = _validate_scatter_output(d_out, itemsize)
+    n_tiles = _validate_tile_count(int(tile_byte_offsets.size))
+    if n_tiles == 0:
+        return
 
     kern = _scatter_native_tiles_2d_kernel(itemsize)
     threads_per_block = 256
@@ -256,7 +300,10 @@ def scatter_native_tiles_2d(
         (threads_per_block,),
         (
             d_tiles_concat,
+            np.int64(d_tiles_concat.nbytes),
             d_out,
+            np.int64(d_out.shape[0]),
+            np.int64(d_out.shape[1]),
             tile_byte_offsets,
             tile_origins_row,
             tile_origins_col,
@@ -278,7 +325,10 @@ def _scatter_native_tiles_2d_kernel(itemsize: int):
     extern "C" __global__
     void scatter_tiles_{itemsize}(
         const unsigned char* __restrict__ tiles,
+        long long tiles_nbytes,
         unsigned char* __restrict__ out,
+        long long out_height,
+        long long out_width,
         const long long* __restrict__ tile_byte_offsets,
         const int* __restrict__ origins_row,
         const int* __restrict__ origins_col,
@@ -290,27 +340,36 @@ def _scatter_native_tiles_2d_kernel(itemsize: int):
         long long out_row_stride_bytes
     ) {{
         const int t = blockIdx.x;
-        const int ITEMSIZE = {itemsize};
+        const long long ITEMSIZE = {itemsize};
         const long long src_off = tile_byte_offsets[t];
-        const int r0 = origins_row[t];
-        const int c0 = origins_col[t];
-        const int h  = tile_h[t];
-        const int w  = tile_w[t];
-        const int sr = src_off_row[t];
-        const int sc = src_off_col[t];
-        const int fw = tile_full_w[t];
-        const int total = h * w;
-        for (int i = threadIdx.x; i < total; i += blockDim.x) {{
-            int r = i / w;
-            int c = i - r * w;
-            int src_linear = (sr + r) * fw + (sc + c);
+        const long long r0 = origins_row[t];
+        const long long c0 = origins_col[t];
+        const long long h  = tile_h[t];
+        const long long w  = tile_w[t];
+        const long long sr = src_off_row[t];
+        const long long sc = src_off_col[t];
+        const long long fw = tile_full_w[t];
+        {_SCATTER_TILE_GEOM_GUARD} || src_off > tiles_nbytes) {{
+            return;
+        }}
+        const long long avail_pixels = (tiles_nbytes - src_off) / ITEMSIZE;
+        const long long max_src_linear =
+            (sr + h - 1) * fw + (sc + w - 1);
+        if (max_src_linear >= avail_pixels) {{
+            return;
+        }}
+        const long long total = h * w;
+        for (long long i = threadIdx.x; i < total; i += blockDim.x) {{
+            long long r = i / w;
+            long long c = i - r * w;
+            long long src_linear = (sr + r) * fw + (sc + c);
             const unsigned char* src_pix =
-                tiles + src_off + (long long)src_linear * ITEMSIZE;
+                tiles + src_off + src_linear * ITEMSIZE;
             unsigned char* dst_pix =
-                out + (long long)(r0 + r) * out_row_stride_bytes
-                + (long long)(c0 + c) * ITEMSIZE;
+                out + (r0 + r) * out_row_stride_bytes
+                + (c0 + c) * ITEMSIZE;
             #pragma unroll
-            for (int b = 0; b < ITEMSIZE; ++b) {{
+            for (int b = 0; b < {itemsize}; ++b) {{
                 dst_pix[b] = src_pix[b];
             }}
         }}
@@ -328,19 +387,24 @@ def _unshuffle_gzip2_kernel(itemsize: int):
     void unshuffle_gzip2_{itemsize}(
         const unsigned char* __restrict__ shuffled,
         unsigned char* __restrict__ interleaved,
+        long long nbytes,
         const long long* __restrict__ tile_byte_offsets,
         const long long* __restrict__ tile_byte_lengths
     ) {{
         const int t = blockIdx.x;
-        const int ITEMSIZE = {itemsize};
+        const long long ITEMSIZE = {itemsize};
         const long long off = tile_byte_offsets[t];
         const long long total = tile_byte_lengths[t];
+        if (off < 0 || total < 0 || total % ITEMSIZE != 0
+            || off > nbytes - total) {{
+            return;
+        }}
         const long long n_pixels = total / ITEMSIZE;
         // Shuffled layout:
         // [plane_0 (n_pixels bytes), plane_1, ..., plane_(ITEMSIZE-1)]
         // Interleaved layout: [pix_0 (ITEMSIZE bytes), pix_1, ...]
         for (long long p = threadIdx.x; p < n_pixels; p += blockDim.x) {{
-            for (int b = 0; b < ITEMSIZE; ++b) {{
+            for (int b = 0; b < {itemsize}; ++b) {{
                 interleaved[off + p * ITEMSIZE + b] =
                     shuffled[off + (long long)b * n_pixels + p];
             }}
@@ -365,14 +429,21 @@ def unshuffle_gzip2_tiles(
     if itemsize == 1:
         # Nothing to unshuffle; in-place no-op via alias.
         return
+    n_tiles = _validate_tile_count(int(tile_byte_offsets.size))
+    if n_tiles == 0:
+        return
+    if d_shuffled.nbytes != d_interleaved.nbytes:
+        raise ValueError(
+            "d_shuffled and d_interleaved must have the same size"
+        )
     kern = _unshuffle_gzip2_kernel(itemsize)
-    n_tiles = tile_byte_offsets.size
     kern(
         (n_tiles,),
         (256,),
         (
             d_shuffled,
             d_interleaved,
+            np.int64(d_shuffled.nbytes),
             tile_byte_offsets,
             tile_byte_lengths,
         ),
@@ -417,6 +488,8 @@ def _dequantize_int_to_float_kernel(
     void dequantize_tiles_i{int_itemsize}_{float_dtype_char}_{int(checked)}(
         const {int_type}* __restrict__ int_buf,
         {float_type}* __restrict__ out,
+        long long out_height,
+        long long out_width,
         const int* __restrict__ origins_row,
         const int* __restrict__ origins_col,
         const int* __restrict__ tile_h,
@@ -427,18 +500,21 @@ def _dequantize_int_to_float_kernel(
     ) {{
         const int t = blockIdx.x;
         {guard_body}
-        const int r0 = origins_row[t];
-        const int c0 = origins_col[t];
-        const int h  = tile_h[t];
-        const int w  = tile_w[t];
+        const long long r0 = origins_row[t];
+        const long long c0 = origins_col[t];
+        const long long h  = tile_h[t];
+        const long long w  = tile_w[t];
+        if (r0 < 0 || c0 < 0 || h <= 0 || w <= 0 || r0 + h > out_height
+            || c0 + w > out_width) {{
+            return;
+        }}
         const {float_type} s = ({float_type})zscale[t];
         const {float_type} z = ({float_type})zzero[t];
-        const int total = h * w;
-        for (int i = threadIdx.x; i < total; i += blockDim.x) {{
-            int r = i / w;
-            int c = i - r * w;
-            long long pos =
-                (long long)(r0 + r) * row_stride + (long long)(c0 + c);
+        const long long total = h * w;
+        for (long long i = threadIdx.x; i < total; i += blockDim.x) {{
+            long long r = i / w;
+            long long c = i - r * w;
+            long long pos = (r0 + r) * row_stride + (c0 + c);
             out[pos] = ({float_type})int_buf[pos] * s + z;
         }}
     }}
@@ -472,11 +548,13 @@ def dequantize_int_to_float(
         raise ValueError("d_int and d_float_out must have the same shape")
     if d_int.dtype not in (cp.int32, cp.int64):
         raise ValueError("d_int must be int32 or int64")
+    n_tiles = _validate_tile_count(int(origins_row.size))
+    if n_tiles == 0:
+        return
     float_char = "f4" if d_float_out.dtype == cp.float32 else "f8"
     kern = _dequantize_int_to_float_kernel(
         d_int.itemsize, float_char, decode_guard is not None
     )
-    n_tiles = origins_row.size
     row_stride = d_float_out.strides[0] // d_float_out.itemsize
     kern(
         (n_tiles,),
@@ -484,6 +562,8 @@ def dequantize_int_to_float(
         (
             d_int,
             d_float_out,
+            np.int64(d_float_out.shape[0]),
+            np.int64(d_float_out.shape[1]),
             origins_row,
             origins_col,
             tile_h,
