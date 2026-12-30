@@ -83,6 +83,14 @@
   unsigned 32-bit convention, are no longer rounded. These images now use
   twice the device memory. Scaled 8- and 16-bit images remain float32.
 
+### xRep
+
+- Validate Lanczos window bounds (`1 <= lanczos_a <= 8` for `two_a_footprint=True`,
+  `1 <= lanczos_a <= 7` for `False`, rejecting booleans and non-integers),
+  non-empty 2D source and mask arrays, and matching 2D destination mapping
+  planes before launching CuPy kernels, and guard non-finite coordinates before
+  integer index conversion in CuPy raw and elementwise kernels.
+
 ## 0.1.3
 
 These changes are relative to 0.1.2. Version 0.1.3 is a source-only release;

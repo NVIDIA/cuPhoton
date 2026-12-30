@@ -622,14 +622,22 @@ def test_cupy_ignores_zero_weight_nonfinite_neighbors(
 
 @pytest.mark.parametrize(
     ("lanczos_a", "two_a_footprint"),
-    [(9, True), (8, False), (0, True)],
+    [(9, True), (8, False), (0, True), (-1, True), (True, True), (3.5, True)],
 )
-def test_cupy_fused_variance_rejects_lanczos_window_over_register_limit(
+def test_cupy_lanczos_rejects_window_over_register_limit(
     lanczos_a: int, two_a_footprint: bool
 ) -> None:
     source = cp.ones((4, 4), dtype=cp.float64)
     x = cp.full((1, 1), 1.5)
-    with pytest.raises(ValueError, match="lanczos_a must be between 1 and"):
+    with pytest.raises(ValueError, match="lanczos_a"):
+        sample_lanczos_cupy(
+            source,
+            x,
+            x,
+            a=lanczos_a,
+            two_a_footprint=two_a_footprint,
+        )
+    with pytest.raises(ValueError, match="lanczos_a"):
         cupy_kernels.reproject_with_variance_cupy(
             source,
             source,
@@ -748,3 +756,67 @@ def test_cupy_masked_reproject_matches_cpu_with_nonunit_area(
         rtol=1e-12,
     )
     assert np.array_equal(result.mask, cpu.mask)
+
+
+@pytest.mark.parametrize(
+    ("interpolation", "specialized"),
+    [
+        ("bilinear", False),
+        ("lanczos3", False),
+        ("lanczos3", True),
+    ],
+)
+def test_cupy_nonfinite_coordinates_keep_unscaled_fills(
+    interpolation: str,
+    specialized: bool,
+) -> None:
+    image = cp.arange(16, dtype=cp.float64).reshape(4, 4)
+    variance = cp.full((4, 4), 2.0, dtype=cp.float64)
+    x = cp.asarray([[1.0, np.nan, np.inf, -np.inf]], dtype=cp.float64)
+    y = cp.asarray([[1.0, 1.0, 1.0, np.nan]], dtype=cp.float64)
+    valid = cp.ones(x.shape, dtype=cp.bool_)
+    area = cp.full(x.shape, 3.0, dtype=cp.float64)
+
+    out_img, out_var = cupy_kernels.reproject_with_variance_cupy(
+        image,
+        variance,
+        x,
+        y,
+        valid,
+        area,
+        interpolation=interpolation,
+        lanczos3_specialized=specialized,
+        area_scaling=True,
+        fill_value=-11.0,
+        variance_fill_value=-23.0,
+    )
+    img_np = cp.asnumpy(out_img)
+    var_np = cp.asnumpy(out_var)
+    assert img_np[0, 0] == pytest.approx(3.0 * 5.0)
+    assert var_np[0, 0] == pytest.approx(9.0 * 2.0)
+    assert np.array_equal(img_np[0, 1:], np.array([-11.0, -11.0, -11.0]))
+    assert np.array_equal(var_np[0, 1:], np.array([-23.0, -23.0, -23.0]))
+
+
+def test_cupy_nonfinite_coordinates_in_samplers_and_masks() -> None:
+    image = cp.arange(16, dtype=cp.float64).reshape(4, 4)
+    mask = cp.zeros((4, 4), dtype=cp.uint16)
+    mask[1, 1] = 4
+    x = cp.asarray([[1.0, np.nan, np.inf, -np.inf]], dtype=cp.float64)
+    y = cp.asarray([[1.0, 1.0, 1.0, np.nan]], dtype=cp.float64)
+
+    bilin = cp.asnumpy(
+        cupy_kernels.sample_bilinear_cupy(image, x, y, fill_value=-7.0)
+    )
+    assert bilin[0, 0] == pytest.approx(5.0)
+    assert np.array_equal(bilin[0, 1:], np.array([-7.0, -7.0, -7.0]))
+
+    for sampler in (sample_lanczos_cupy, sample_lanczos3_cupy_raw):
+        lanczos = cp.asnumpy(sampler(image, x, y))
+        assert lanczos[0, 0] == pytest.approx(5.0)
+        assert np.all(np.isnan(lanczos[0, 1:]))
+
+    expected_mask = np.array([[4, 1, 1, 1]], dtype=np.uint16)
+    for propagator in (propagate_mask_or_cupy, propagate_mask_or_cupy_raw):
+        got = cp.asnumpy(propagator(mask, x, y, invalid_mask_value=1))
+        assert np.array_equal(got, expected_mask)
