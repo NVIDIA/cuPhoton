@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "native_api.h"
+#include "native_bounds.h"
 #include "native_jacobian.h"
 
 #include <cublas_v2.h>
@@ -1532,7 +1533,7 @@ struct Workspace::Impl {
         if (k == 1) {
             std::size_t size = std::size_t(count) * m * n;
             multiply_single_observation<<<
-                (size + threads - 1) / threads,
+                grid_blocks(size, threads),
                 threads,
                 0,
                 stream>>>(left, right, output, m, n, count);
@@ -1639,11 +1640,8 @@ struct Workspace::Impl {
 
     template <typename Input, typename Output>
     void convert(const Input* input, Output* output, std::size_t count) {
-        convert_workspace<<<
-            (count + threads - 1) / threads,
-            threads,
-            0,
-            stream>>>(input, output, count);
+        convert_workspace<<<grid_blocks(count, threads), threads, 0, stream>>>(
+            input, output, count);
         check(cudaGetLastError());
     }
 

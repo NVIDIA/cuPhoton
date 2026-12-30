@@ -55,6 +55,7 @@ SOURCES = {
     "src/cuphoton/xfit/setup_package.py",
     "src/cuphoton/xfit/src/native_ext.cpp",
     "src/cuphoton/xfit/src/native_api.h",
+    "src/cuphoton/xfit/src/native_bounds.h",
     "src/cuphoton/xfit/src/native.cu",
     "src/cuphoton/xfit/src/native_pipeline.cuh",
     "src/cuphoton/xfit/src/native_norm.cu",

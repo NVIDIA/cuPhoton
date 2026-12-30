@@ -4,6 +4,8 @@
 
 // Included by native.cu so preparation and final diagnostics share the LM
 // Gaussian's explicit arithmetic boundaries and transcendental implementation.
+#include "native_bounds.h"
+
 namespace {
 
 void check(cusolverStatus_t error) {
@@ -31,6 +33,9 @@ struct PipelineBuffer {
     }
     template <typename T>
     T* get(std::size_t count) {
+        if (count > std::numeric_limits<std::size_t>::max() / sizeof(T)) {
+            throw std::overflow_error("xFit native buffer allocation overflow");
+        }
         reserve(count * sizeof(T));
         return static_cast<T*>(pointer);
     }
@@ -191,7 +196,7 @@ __global__ void prepare_parameters(GaussianFit fit, int* error) {
         if ((p == 1 || p == 2) && values[p] <= 0) {
             atomicMin(error, 5);
         }
-        static_cast<T*>(fit.outputs[0])[row * 8 + p] =
+        static_cast<T*>(fit.outputs[0])[std::size_t(row) * 8 + p] =
             (p == 1 || p == 2) ? log(values[p]) : values[p];
     }
 }
@@ -205,6 +210,8 @@ __global__ void final_jacobians(
     T cube_exponent,
     bool legacy) {
     int row = blockIdx.x, m = fit.height * fit.width * fit.planes;
+    const std::size_t width = std::size_t(m);
+    const std::size_t row_8 = std::size_t(row) * 8;
     auto status = static_cast<const std::int8_t*>(fit.outputs[4])[row];
     bool current = static_cast<const bool*>(fit.outputs[6])[row];
     bool selected = status != invalid_residual
@@ -214,17 +221,17 @@ __global__ void final_jacobians(
     batch.width = fit.width;
     batch.planes = fit.planes;
     Gaussian<T> model(
-        static_cast<const T*>(fit.outputs[0]) + row * 8, cube_exponent);
+        static_cast<const T*>(fit.outputs[0]) + row_8, cube_exponent);
     const T* weights =
-        static_cast<const T*>(fit.outputs[2]) + std::size_t(row) * m;
+        static_cast<const T*>(fit.outputs[2]) + std::size_t(row) * width;
     bool finite = selected;
-    for (int pixel = threadIdx.x; pixel < m; pixel += blockDim.x) {
+    for (std::size_t pixel = threadIdx.x; pixel < width; pixel += blockDim.x) {
         T derivatives[8];
-        model.observation(pixel, batch, derivatives);
+        model.observation(int(pixel), batch, derivatives);
         for (int p = 0; p < 8; ++p) {
             T value = rn_mul(derivatives[p], weights[pixel]);
             finite = finite && isfinite(value);
-            jacobian[(std::size_t(row) * 8 + p) * m + pixel] = value;
+            jacobian[(row_8 + p) * width + pixel] = value;
         }
     }
     __shared__ int valid;
@@ -241,14 +248,11 @@ __global__ void final_jacobians(
     }
     if (threadIdx.x < 8) {
         T largest = 0;
-        for (int pixel = 0; pixel < m; ++pixel) {
+        for (std::size_t pixel = 0; pixel < width; ++pixel) {
             largest = maximum(
-                largest,
-                fabs(
-                    jacobian
-                        [(std::size_t(row) * 8 + threadIdx.x) * m + pixel]));
+                largest, fabs(jacobian[(row_8 + threadIdx.x) * width + pixel]));
         }
-        scale[row * 8 + threadIdx.x] = !legacy && largest > 0 ? largest : T(1);
+        scale[row_8 + threadIdx.x] = !legacy && largest > 0 ? largest : T(1);
     }
 }
 
@@ -262,27 +266,33 @@ __global__ void pack_normal_operands(
     T* compact_jacobian,
     int count,
     int m) {
+    const std::size_t width = std::size_t(m);
+    const std::size_t stride = std::size_t(8) * width;
     std::size_t i = std::size_t(blockIdx.x) * blockDim.x + threadIdx.x;
-    if (i >= std::size_t(count) * 8 * m) {
+    if (i >= std::size_t(count) * stride) {
         return;
     }
-    int slot = i / (8 * m), pixel = (i / 8) % m, p = i % 8;
+    int slot = int(i / stride);
+    int pixel = int((i / 8) % width);
+    int p = int(i % 8);
     int row = indices[slot];
-    T value = jacobian[(std::size_t(row) * 8 + p) * m + pixel];
+    T value = jacobian[(std::size_t(row) * 8 + p) * width + pixel];
     transposed[i] = value;
-    compact_jacobian[(std::size_t(slot) * 8 + p) * m + pixel] = value;
+    compact_jacobian[(std::size_t(slot) * 8 + p) * width + pixel] = value;
     if (p == 0) {
-        compact_residual[std::size_t(slot) * m + pixel] =
-            residual[std::size_t(row) * m + pixel];
+        compact_residual[std::size_t(slot) * width + pixel] =
+            residual[std::size_t(row) * width + pixel];
     }
 }
 
 template <typename T>
 __global__ void publish_normal_diagnostics(
     const T* compact, const int* indices, T* output, int count, int columns) {
+    const std::size_t width = std::size_t(columns);
     std::size_t i = std::size_t(blockIdx.x) * blockDim.x + threadIdx.x;
-    if (i < std::size_t(count) * columns) {
-        output[indices[i / columns] * columns + i % columns] = compact[i];
+    if (i < std::size_t(count) * width) {
+        std::size_t row = std::size_t(indices[i / width]);
+        output[row * width + i % width] = compact[i];
     }
 }
 
@@ -295,29 +305,36 @@ __global__ void normalize_jacobians(
     int count,
     int m,
     bool transpose) {
+    const std::size_t width = std::size_t(m);
+    const std::size_t stride = std::size_t(8) * width;
     std::size_t i = std::size_t(blockIdx.x) * blockDim.x + threadIdx.x;
-    if (i >= std::size_t(count) * 8 * m) {
+    if (i >= std::size_t(count) * stride) {
         return;
     }
-    int slot = i / (8 * m), p = (i / m) % 8, pixel = i % m;
+    int slot = int(i / stride);
+    int p = int((i / width) % 8);
+    int pixel = int(i % width);
     int row = indices[slot];
     T value = rn_div(
-        jacobian[(std::size_t(row) * 8 + p) * m + pixel], scale[row * 8 + p]);
-    normalized
-        [std::size_t(slot) * 8 * m
-            + (transpose ? pixel * 8 + p : p * m + pixel)] = value;
+        jacobian[(std::size_t(row) * 8 + p) * width + pixel],
+        scale[std::size_t(row) * 8 + p]);
+    std::size_t offset =
+        transpose ? std::size_t(pixel) * 8 + p : std::size_t(p) * width + pixel;
+    normalized[std::size_t(slot) * stride + offset] = value;
 }
 
 template <typename T>
 __global__ void extract_reduced(const T* qr, T* reduced, int count, int m) {
-    int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i >= count * 64) {
+    const std::size_t width = std::size_t(m);
+    std::size_t i = std::size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (i >= std::size_t(count) * 64) {
         return;
     }
-    int slot = i / 64, row = i % 8, column = (i / 8) % 8;
+    int slot = int(i / 64), row = int(i % 8), column = int((i / 8) % 8);
     // R.T, column-major, has the original normalized J's left vectors.
-    reduced[i] =
-        column <= row ? qr[std::size_t(slot) * 8 * m + row * m + column] : T(0);
+    reduced[i] = column <= row
+        ? qr[(std::size_t(slot) * 8 + row) * width + column]
+        : T(0);
 }
 
 template <typename T>
@@ -339,15 +356,19 @@ __global__ void inverse_factors(
         return;
     }
     int row = indices[slot], n = min(8, m), rank_value = 0;
+    const std::size_t slot_n = std::size_t(slot) * n;
+    const std::size_t slot_8 = std::size_t(slot) * 8;
+    const std::size_t slot_64 = std::size_t(slot) * 64;
+    const std::size_t row_8 = std::size_t(row) * 8;
     T largest = 0;
     for (int p = 0; p < n; ++p) {
-        largest = maximum(largest, singular_values[slot * n + p]);
+        largest = maximum(largest, singular_values[slot_n + p]);
     }
     constexpr T epsilon = sizeof(T) == 8 ? T(0x1p-52) : T(0x1p-23);
     T threshold = rn_mul(T(8 > m ? 8 : m) * epsilon, largest);
     if (info[slot] == 0) {
         for (int p = 0; p < n; ++p) {
-            rank_value += singular_values[slot * n + p] > threshold;
+            rank_value += singular_values[slot_n + p] > threshold;
         }
     }
     rank[row] = info[slot] == 0 ? rank_value : -1;
@@ -357,20 +378,20 @@ __global__ void inverse_factors(
             T right = T(NAN);
             if (rank_value == 8 && info[slot] == 0) {
                 T u = vectors
-                    [slot * 64 + (transposed_vectors ? p * 8 + q : q * 8 + p)];
+                    [slot_64 + (transposed_vectors ? p * 8 + q : q * 8 + p)];
                 if (legacy) {
-                    T singular = singular_values[slot * 8 + q];
+                    T singular = singular_values[slot_8 + q];
                     value = rn_mul(u, rn_div(T(1), rn_mul(singular, singular)));
                     right = u;
                 } else {
                     value = rn_div(
-                        rn_div(u, singular_values[slot * 8 + q]),
-                        scale[row * 8 + p]);
+                        rn_div(u, singular_values[slot_8 + q]),
+                        scale[row_8 + p]);
                 }
             }
-            factors[slot * 64 + p * 8 + q] = value;
+            factors[slot_64 + p * 8 + q] = value;
             if (legacy) {
-                covariance_vectors[slot * 64 + p * 8 + q] = right;
+                covariance_vectors[slot_64 + p * 8 + q] = right;
             }
         }
     }
@@ -383,11 +404,11 @@ __global__ void publish_factors(
     const T* covariance,
     const int* indices,
     int count) {
-    int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i >= count * 64) {
+    std::size_t i = std::size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (i >= std::size_t(count) * 64) {
         return;
     }
-    int row = indices[i / 64];
+    std::size_t row = std::size_t(indices[i / 64]);
     static_cast<T*>(fit.outputs[21])[row * 64 + i % 64] = covariance[i];
     static_cast<T*>(fit.outputs[22])[row * 64 + i % 64] = factors[i];
 }
@@ -399,17 +420,19 @@ __global__ void initialize_diagnostics(
     if (row >= fit.count) {
         return;
     }
+    const std::size_t row_8 = std::size_t(row) * 8;
+    const std::size_t row_64 = std::size_t(row) * 64;
     rank[row] = -1;
     if (initialize_normal) {
         for (int p = 0; p < 8; ++p) {
-            static_cast<T*>(fit.outputs[26])[row * 8 + p] = T(NAN);
+            static_cast<T*>(fit.outputs[26])[row_8 + p] = T(NAN);
         }
     }
     for (int i = 0; i < 64; ++i) {
-        static_cast<T*>(fit.outputs[21])[row * 64 + i] = T(NAN);
-        static_cast<T*>(fit.outputs[22])[row * 64 + i] = T(NAN);
+        static_cast<T*>(fit.outputs[21])[row_64 + i] = T(NAN);
+        static_cast<T*>(fit.outputs[22])[row_64 + i] = T(NAN);
         if (initialize_normal) {
-            static_cast<T*>(fit.outputs[27])[row * 64 + i] = T(NAN);
+            static_cast<T*>(fit.outputs[27])[row_64 + i] = T(NAN);
         }
     }
 }
@@ -420,11 +443,13 @@ __global__ void mask_normal_diagnostics(GaussianFit fit, const bool* eligible) {
     if (row >= fit.count || eligible[row]) {
         return;
     }
+    const std::size_t row_8 = std::size_t(row) * 8;
+    const std::size_t row_64 = std::size_t(row) * 64;
     for (int p = 0; p < 8; ++p) {
-        static_cast<T*>(fit.outputs[26])[row * 8 + p] = T(NAN);
+        static_cast<T*>(fit.outputs[26])[row_8 + p] = T(NAN);
     }
     for (int i = 0; i < 64; ++i) {
-        static_cast<T*>(fit.outputs[27])[row * 64 + i] = T(NAN);
+        static_cast<T*>(fit.outputs[27])[row_64 + i] = T(NAN);
     }
 }
 
@@ -434,8 +459,9 @@ __global__ void physical_parameters(GaussianFit fit) {
     if (row >= fit.count) {
         return;
     }
-    const T* x = static_cast<const T*>(fit.outputs[0]) + row * 8;
-    T* out = static_cast<T*>(fit.outputs[8]) + row * 8;
+    const std::size_t row_8 = std::size_t(row) * 8;
+    const T* x = static_cast<const T*>(fit.outputs[0]) + row_8;
+    T* out = static_cast<T*>(fit.outputs[8]) + row_8;
     for (int p = 0; p < 8; ++p) {
         out[p] = p == 1 || p == 2 ? exp(x[p]) : x[p];
     }
@@ -453,20 +479,22 @@ template <typename T>
 __global__ void public_residuals(
     GaussianFit fit, T* squared, std::size_t null_offset, T cube_exponent) {
     int row = blockIdx.x, m = fit.height * fit.width * fit.planes;
+    const std::size_t width = std::size_t(m);
+    const std::size_t row_8 = std::size_t(row) * 8;
     T parameters[8];
     for (int p = 0; p < 8; ++p) {
-        parameters[p] = static_cast<const T*>(fit.outputs[0])[row * 8 + p];
+        parameters[p] = static_cast<const T*>(fit.outputs[0])[row_8 + p];
     }
-    parameters[3] = static_cast<const T*>(fit.outputs[8])[row * 8 + 3];
+    parameters[3] = static_cast<const T*>(fit.outputs[8])[row_8 + 3];
     Gaussian<T> model(parameters, cube_exponent);
     Batch batch{};
     batch.height = fit.height;
     batch.width = fit.width;
     batch.planes = fit.planes;
-    for (int pixel = threadIdx.x; pixel < m; pixel += blockDim.x) {
-        std::size_t i = std::size_t(row) * m + pixel;
+    for (std::size_t pixel = threadIdx.x; pixel < width; pixel += blockDim.x) {
+        std::size_t i = std::size_t(row) * width + pixel;
         T residual = rn_sub(
-            model.observation(pixel, batch, nullptr),
+            model.observation(int(pixel), batch, nullptr),
             static_cast<const T*>(fit.outputs[1])[i]);
         static_cast<T*>(fit.outputs[9])[i] = residual;
         T weight = static_cast<const T*>(fit.outputs[2])[i];
@@ -482,9 +510,12 @@ __global__ void public_statistics(
     GaussianFit fit, const int* ranks, const bool* available) {
     int row = blockIdx.x;
     int m = fit.height * fit.width * fit.planes;
+    const std::size_t width = std::size_t(m);
+    const std::size_t row_8 = std::size_t(row) * 8;
+    const std::size_t row_64 = std::size_t(row) * 64;
     std::int64_t included = 0, effective = 0;
-    for (int pixel = threadIdx.x; pixel < m; pixel += blockDim.x) {
-        std::size_t i = std::size_t(row) * m + pixel;
+    for (std::size_t pixel = threadIdx.x; pixel < width; pixel += blockDim.x) {
+        std::size_t i = std::size_t(row) * width + pixel;
         T weight = static_cast<const T*>(fit.outputs[2])[i];
         included += static_cast<const bool*>(fit.outputs[7])[i];
         effective += weight != 0;
@@ -516,9 +547,9 @@ __global__ void public_statistics(
         : NAN;
     static_cast<std::int64_t*>(fit.outputs[19])[row] = dof;
     static_cast<double*>(fit.outputs[20])[row] = reduced;
-    T* covariance = static_cast<T*>(fit.outputs[21]) + row * 64;
-    T* factor = static_cast<T*>(fit.outputs[22]) + row * 64;
-    const T* parameters = static_cast<const T*>(fit.outputs[8]) + row * 8;
+    T* covariance = static_cast<T*>(fit.outputs[21]) + row_64;
+    T* factor = static_cast<T*>(fit.outputs[22]) + row_64;
+    const T* parameters = static_cast<const T*>(fit.outputs[8]) + row_8;
     bool base_finite = true, diagonal_valid = true;
     for (int p = 0; p < 8; ++p) {
         for (int q = 0; q < 8; ++q) {
@@ -550,7 +581,7 @@ __global__ void public_statistics(
     static_cast<bool*>(fit.outputs[24])[row] = reason == 0;
     static_cast<std::int8_t*>(fit.outputs[25])[row] = reason;
     for (int p = 0; p < 8; ++p) {
-        static_cast<T*>(fit.outputs[23])[row * 8 + p] =
+        static_cast<T*>(fit.outputs[23])[row_8 + p] =
             reason == 0 ? sqrt(covariance[p * 8 + p]) : T(NAN);
     }
     if (reason != 0) {
@@ -594,11 +625,12 @@ struct GaussianPipeline::Impl {
     void diagnostics(const GaussianFit& fit, cudaStream_t stream, bool legacy) {
         int count = fit.count, m = fit.height * fit.width * fit.planes;
         T* j = jacobian.get<T>(std::size_t(count) * 8 * m);
-        T* scale = scales.get<T>(count * 8);
-        bool* valid = eligible.get<bool>(count);
+        T* scale = scales.get<T>(std::size_t(count) * 8);
+        bool* valid = eligible.get<bool>(std::size_t(count));
         int* ranks = static_cast<int*>(fit.outputs[28]);
         initialize_diagnostics<T>
-            <<<(count + 127) / 128, 128, 0, stream>>>(fit, ranks);
+            <<<grid_blocks(std::size_t(count), 128), 128, 0, stream>>>(
+                fit, ranks);
         final_jacobians<T>
             <<<count, threads, 0, stream>>>(fit, j, scale, valid, T(3), legacy);
         check(cudaGetLastError());
@@ -614,12 +646,12 @@ struct GaussianPipeline::Impl {
         }
         int selected = int(rows.size());
         try {
-            int* index = indices.get<int>(selected);
+            int* index = indices.get<int>(std::size_t(selected));
             if (selected) {
                 check(cudaMemcpyAsync(
                     index,
                     rows.data(),
-                    selected * sizeof(int),
+                    std::size_t(selected) * sizeof(int),
                     cudaMemcpyHostToDevice,
                     stream));
             }
@@ -631,12 +663,12 @@ struct GaussianPipeline::Impl {
             T* hessian = static_cast<T*>(fit.outputs[27]);
             if (m == 1) {
                 multiply_single_observation<<<
-                    (count * 8 + threads - 1) / threads,
+                    grid_blocks(std::size_t(count) * 8, threads),
                     threads,
                     0,
                     stream>>>(j, residual, gradient, 8, 1, count);
                 multiply_single_observation<<<
-                    (std::size_t(count) * 64 + threads - 1) / threads,
+                    grid_blocks(std::size_t(count) * 64, threads),
                     threads,
                     0,
                     stream>>>(j, j, hessian, 8, 8, count);
@@ -660,7 +692,7 @@ struct GaussianPipeline::Impl {
                     type,
                     m,
                     &beta,
-                    gradient + row * 8,
+                    gradient + std::size_t(row) * 8,
                     type,
                     8,
                     type,
@@ -680,7 +712,7 @@ struct GaussianPipeline::Impl {
                     type,
                     m,
                     &beta,
-                    hessian + row * 64,
+                    hessian + std::size_t(row) * 64,
                     type,
                     8,
                     type,
@@ -692,23 +724,20 @@ struct GaussianPipeline::Impl {
                 // Hessian entries.
                 constexpr std::size_t alignment = 256 / sizeof(T);
                 std::size_t jacobian_values =
-                    (std::size_t(selected) * 8 * m + alignment - 1) / alignment
-                    * alignment;
+                    align_up(std::size_t(selected) * 8 * m, alignment);
                 T* transposed = normalized.get<T>(2 * jacobian_values);
                 T* compact_jacobian = transposed + jacobian_values;
                 std::size_t residual_values =
-                    (std::size_t(selected) * m + alignment - 1) / alignment
-                    * alignment;
+                    align_up(std::size_t(selected) * m, alignment);
                 std::size_t gradient_values =
-                    (std::size_t(selected) * 8 + alignment - 1) / alignment
-                    * alignment;
+                    align_up(std::size_t(selected) * 8, alignment);
                 T* compact_residual = gradient_workspace.get<T>(
                     residual_values + gradient_values
                     + std::size_t(selected) * 64);
                 T* compact_gradient = compact_residual + residual_values;
                 T* compact_hessian = compact_gradient + gradient_values;
                 pack_normal_operands<<<
-                    (std::size_t(selected) * 8 * m + 255) / 256,
+                    grid_blocks(std::size_t(selected) * 8 * m, 256),
                     256,
                     0,
                     stream>>>(
@@ -746,7 +775,7 @@ struct GaussianPipeline::Impl {
                     type,
                     CUBLAS_GEMM_DEFAULT));
                 publish_normal_diagnostics<<<
-                    (selected * 8 + 255) / 256,
+                    grid_blocks(std::size_t(selected) * 8, 256),
                     256,
                     0,
                     stream>>>(compact_gradient, index, gradient, selected, 8);
@@ -777,30 +806,33 @@ struct GaussianPipeline::Impl {
                     type,
                     CUBLAS_GEMM_DEFAULT));
                 publish_normal_diagnostics<<<
-                    (std::size_t(selected) * 64 + 255) / 256,
+                    grid_blocks(std::size_t(selected) * 64, 256),
                     256,
                     0,
                     stream>>>(compact_hessian, index, hessian, selected, 64);
             }
             mask_normal_diagnostics<T>
-                <<<(count + 127) / 128, 128, 0, stream>>>(fit, valid);
+                <<<grid_blocks(std::size_t(count), 128), 128, 0, stream>>>(
+                    fit, valid);
             if (selected) {
                 bool qr = selected > 1 && m > 16;
                 bool jacobi = qr || m <= 32;
                 T* a = normalized.get<T>(std::size_t(selected) * 8 * m);
                 normalize_jacobians<<<
-                    (std::size_t(selected) * 8 * m + 255) / 256,
+                    grid_blocks(std::size_t(selected) * 8 * m, 256),
                     256,
                     0,
                     stream>>>(j, scale, index, a, selected, m, !qr && jacobi);
-                int* dev_info = info.get<int>(selected);
-                T* u = vectors.get<T>(selected * 64);
+                int* dev_info = info.get<int>(std::size_t(selected));
+                T* u = vectors.get<T>(std::size_t(selected) * 64);
                 T* v = right_vectors.get<T>(
-                    std::size_t(selected) * (jacobi && !qr ? m * m : 64));
-                T* s = singular_values.get<T>(selected * std::min(8, m));
+                    std::size_t(selected)
+                    * (jacobi && !qr ? std::size_t(m) * m : std::size_t(64)));
+                T* s = singular_values.get<T>(
+                    std::size_t(selected) * std::min(8, m));
                 int lwork = 0;
                 if (qr) {
-                    T* taus = tau.get<T>(8 * selected);
+                    T* taus = tau.get<T>(std::size_t(8) * selected);
                     if constexpr (sizeof(T) == 8) {
                         check(cusolverDnDgeqrf_bufferSize(
                             solver, m, 8, a, m, &lwork));
@@ -808,7 +840,11 @@ struct GaussianPipeline::Impl {
                         check(cusolverDnSgeqrf_bufferSize(
                             solver, m, 8, a, m, &lwork));
                     }
-                    T* work = workspace.get<T>(lwork);
+                    if (lwork < 0) {
+                        throw std::overflow_error(
+                            "xFit native cuSOLVER workspace size overflow");
+                    }
+                    T* work = workspace.get<T>(std::size_t(lwork));
                     for (int row = 0; row < selected; ++row) {
                         if constexpr (sizeof(T) == 8) {
                             check(cusolverDnDgeqrf(
@@ -817,7 +853,7 @@ struct GaussianPipeline::Impl {
                                 8,
                                 a + std::size_t(row) * 8 * m,
                                 m,
-                                taus + row * 8,
+                                taus + std::size_t(row) * 8,
                                 work,
                                 lwork,
                                 dev_info + row));
@@ -828,15 +864,15 @@ struct GaussianPipeline::Impl {
                                 8,
                                 a + std::size_t(row) * 8 * m,
                                 m,
-                                taus + row * 8,
+                                taus + std::size_t(row) * 8,
                                 work,
                                 lwork,
                                 dev_info + row));
                         }
                     }
-                    T* r = reduced.get<T>(selected * 64);
+                    T* r = reduced.get<T>(std::size_t(selected) * 64);
                     extract_reduced<<<
-                        (selected * 64 + 255) / 256,
+                        grid_blocks(std::size_t(selected) * 64, 256),
                         256,
                         0,
                         stream>>>(a, r, selected, m);
@@ -877,7 +913,11 @@ struct GaussianPipeline::Impl {
                             svd_info,
                             selected));
                     }
-                    T* work = workspace.get<T>(lwork);
+                    if (lwork < 0) {
+                        throw std::overflow_error(
+                            "xFit native cuSOLVER workspace size overflow");
+                    }
+                    T* work = workspace.get<T>(std::size_t(lwork));
                     if constexpr (sizeof(T) == 8) {
                         check(cusolverDnDgesvdjBatched(
                             solver,
@@ -923,7 +963,11 @@ struct GaussianPipeline::Impl {
                         check(
                             cusolverDnSgesvd_bufferSize(solver, m, 8, &lwork));
                     }
-                    T* work = workspace.get<T>(lwork);
+                    if (lwork < 0) {
+                        throw std::overflow_error(
+                            "xFit native cuSOLVER workspace size overflow");
+                    }
+                    T* work = workspace.get<T>(std::size_t(lwork));
                     // For the sole wide Jacobian, factor J.T and retain V.T.
                     if constexpr (sizeof(T) == 8) {
                         check(cusolverDnDgesvd(
@@ -963,10 +1007,15 @@ struct GaussianPipeline::Impl {
                             dev_info));
                     }
                 }
-                T* f = factors.get<T>(selected * 64);
-                T* cov = covariance.get<T>(selected * (legacy ? 128 : 64));
-                T* right = legacy ? cov + selected * 64 : f;
-                inverse_factors<<<(selected + 127) / 128, 128, 0, stream>>>(
+                T* f = factors.get<T>(std::size_t(selected) * 64);
+                T* cov = covariance.get<T>(
+                    std::size_t(selected) * (legacy ? 128 : 64));
+                T* right = legacy ? cov + std::size_t(selected) * 64 : f;
+                inverse_factors<<<
+                    grid_blocks(std::size_t(selected), 128),
+                    128,
+                    0,
+                    stream>>>(
                     u,
                     s,
                     scale,
@@ -1022,11 +1071,13 @@ struct GaussianPipeline::Impl {
                         selected));
                 }
                 publish_factors<<<
-                    (selected * 64 + 255) / 256,
+                    grid_blocks(std::size_t(selected) * 64, 256),
                     256,
                     0,
                     stream>>>(fit, f, cov, index, selected);
             }
+        } catch (const std::overflow_error&) {
+            throw;
         } catch (const std::exception&) {
             // Match the public solver's row-level diagnostic failure isolation.
             // A batched library failure must not discard a different fit's
@@ -1064,7 +1115,7 @@ struct GaussianPipeline::Impl {
                         }
                         single.outputs[field] =
                             static_cast<char*>(fit.outputs[field])
-                            + row * elements * bytes;
+                            + std::size_t(row) * elements * bytes;
                     }
                     diagnostics<T>(single, stream, legacy);
                 }
@@ -1072,13 +1123,13 @@ struct GaussianPipeline::Impl {
             }
             initialize_diagnostics<T><<<1, 1, 0, stream>>>(fit, ranks, false);
         }
-        physical_parameters<T><<<(count + 127) / 128, 128, 0, stream>>>(fit);
+        physical_parameters<T>
+            <<<grid_blocks(std::size_t(count), 128), 128, 0, stream>>>(fit);
         const std::size_t elements = std::size_t(count) * m;
         // Match separate CuPy allocations: CUB's vectorized reduction changes
         // its summation order when the input base is unaligned.
         const std::size_t alignment = 256 / sizeof(T);
-        const std::size_t null_offset =
-            ((elements + alignment - 1) / alignment) * alignment;
+        const std::size_t null_offset = align_up(elements, alignment);
         T* squared = squared_residuals.get<T>(null_offset + elements);
         public_residuals<T>
             <<<count, threads, 0, stream>>>(fit, squared, null_offset, T(3));
@@ -1121,9 +1172,11 @@ struct GaussianPipeline::Impl {
             error, &host_error, sizeof(int), cudaMemcpyHostToDevice, stream));
         std::size_t size =
             std::size_t(fit.count) * fit.height * fit.width * fit.planes;
-        prepare_pixels<T><<<(size + 255) / 256, 256, 0, stream>>>(fit, error);
+        prepare_pixels<T>
+            <<<grid_blocks(size, 256), 256, 0, stream>>>(fit, error);
         prepare_parameters<T>
-            <<<(fit.count + 127) / 128, 128, 0, stream>>>(fit, error);
+            <<<grid_blocks(std::size_t(fit.count), 128), 128, 0, stream>>>(
+                fit, error);
         check(cudaGetLastError());
         check(cudaMemcpyAsync(
             &host_error, error, sizeof(int), cudaMemcpyDeviceToHost, stream));

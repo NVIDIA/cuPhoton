@@ -10,6 +10,7 @@ import gc
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -1231,6 +1232,185 @@ def test_native_fit_rejects_overlapping_buffers(overlap):
             split,
             stream.ptr,
         )
+
+
+@pytest.mark.parametrize(
+    "dimensions",
+    [
+        (0, 11, 15, 1),
+        ((2**31 - 1) // 64 + 1, 11, 15, 1),
+        (1, 0, 15, 1),
+        (1, 11, 0, 1),
+        (1, 11, 15, 2),
+        (1, 46341, 46341, 1),
+        (1, 26755, 26755, 3),
+    ],
+)
+def test_native_fit_rejects_out_of_range_dimensions(dimensions):
+    extension = _require_extension()
+    with pytest.raises(ValueError, match="invalid native image dimensions"):
+        extension.fit(
+            None,
+            (None,) * 4,
+            (None,) * 29,
+            (1e-8, 1e-8, 1e-8, 1e-3, 10.0, 0.3, 100),
+            dimensions,
+            (1.0, 1.0, 1.0),
+            0,
+        )
+
+
+def test_native_bounds_header_ubsan_on_host(tmp_path):
+    compiler = shutil.which("clang++") or shutil.which("c++")
+    if compiler is None:
+        pytest.skip("a C++17 compiler is required")
+    include_dir = (
+        Path(__file__).resolve().parents[2] / "src/cuphoton/xfit/src"
+    )
+    driver = tmp_path / "bounds_check.cpp"
+    driver.write_text(
+        textwrap.dedent(
+            """
+            #include "native_bounds.h"
+
+            #include <cassert>
+            #include <cstddef>
+            #include <limits>
+            #include <stdexcept>
+
+            int main() {
+                using cuphoton::xfit::align_up;
+                using cuphoton::xfit::grid_blocks;
+
+                constexpr auto int_max = std::numeric_limits<int>::max();
+                constexpr auto size_max =
+                    std::numeric_limits<std::size_t>::max();
+
+                // grid_blocks: zero items, valid boundaries, bad block_size,
+                // and CUDA X-grid overflow.
+                assert(grid_blocks(0, 256) == 0U);
+                assert(grid_blocks(1, 256) == 1U);
+                assert(
+                    grid_blocks(std::size_t(33554431) * 64, 256)
+                    == 8388608U);
+                assert(
+                    grid_blocks(std::size_t(int_max) * 256, 256)
+                    == static_cast<unsigned int>(int_max));
+
+                bool caught_invalid = false;
+                try {
+                    (void)grid_blocks(1, 0);
+                } catch (const std::invalid_argument&) {
+                    caught_invalid = true;
+                }
+                assert(caught_invalid);
+
+                caught_invalid = false;
+                try {
+                    (void)grid_blocks(1, -16);
+                } catch (const std::invalid_argument&) {
+                    caught_invalid = true;
+                }
+                assert(caught_invalid);
+
+                bool caught_overflow = false;
+                try {
+                    (void)grid_blocks(std::size_t(int_max) * 256 + 1, 256);
+                } catch (const std::overflow_error&) {
+                    caught_overflow = true;
+                }
+                assert(caught_overflow);
+
+                // align_up: normal rounding, invalid alignment, and overflow.
+                assert(align_up(0, 32) == 0U);
+                assert(align_up(32, 32) == 32U);
+                assert(align_up(33, 32) == 64U);
+                assert(
+                    align_up(std::size_t(33554431) * 64 + 1, 64)
+                    == std::size_t(33554432) * 64);
+
+                caught_invalid = false;
+                try {
+                    (void)align_up(16, 0);
+                } catch (const std::invalid_argument&) {
+                    caught_invalid = true;
+                }
+                assert(caught_invalid);
+
+                caught_overflow = false;
+                try {
+                    (void)align_up(size_max - 1, 64);
+                } catch (const std::overflow_error&) {
+                    caught_overflow = true;
+                }
+                assert(caught_overflow);
+
+                // Widened pixel and tile loops near m = INT_MAX - 1 must
+                // terminate without signed 32-bit wrap-around.
+                const int m = int_max - 1;
+                const std::size_t width = std::size_t(m);
+                const unsigned int block_dim = 256;
+                std::size_t start_pixel = width - 10;
+                std::size_t visited = 0;
+                for (std::size_t pixel = start_pixel; pixel < width;
+                     pixel += block_dim) {
+                    assert(int(pixel) >= 0);
+                    ++visited;
+                }
+                assert(visited == 1U);
+
+                const std::size_t tile_step = std::size_t(512) * 4;
+                std::size_t start_tile = width - 100;
+                std::size_t tiles_visited = 0;
+                for (std::size_t tile = start_tile; tile < width;
+                     tile += tile_step) {
+                    for (int j = 0; j < 4; ++j) {
+                        std::size_t index = tile + std::size_t(511) * 4 + j;
+                        assert(index >= width);
+                    }
+                    ++tiles_visited;
+                }
+                assert(tiles_visited == 1U);
+
+                // Companion native_norm launch ceiling at INT_MAX.
+                assert(grid_blocks(std::size_t(int_max), 4) == 536870912U);
+                return 0;
+            }
+            """
+        )
+    )
+    binary = tmp_path / "bounds_check"
+    compile_result = subprocess.run(
+        [
+            compiler,
+            "-std=c++17",
+            "-O0",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-fsanitize=undefined",
+            "-fno-sanitize-recover=all",
+            f"-I{include_dir}",
+            str(driver),
+            "-o",
+            str(binary),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert compile_result.returncode == 0, (
+        compile_result.stdout + compile_result.stderr
+    )
+    run_result = subprocess.run(
+        [str(binary)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert run_result.returncode == 0, run_result.stdout + run_result.stderr
 
 
 @pytest.mark.parametrize("weight", [-1.0, np.nan, np.inf])
