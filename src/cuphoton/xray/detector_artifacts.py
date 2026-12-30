@@ -454,289 +454,313 @@ def build_detector_artifacts_cupy(
 
     start_time = perf_counter()
     target_output = Path(output_dir)
-    output = target_output
+    target_resolved = _resolve_publish_target(target_output)
     staging_dir: tempfile.TemporaryDirectory[str] | None = None
+    diagnostics_writer: _FitDiagnosticsWriter | None = None
 
-    with h5py.File(on_path, "r") as on_h5, h5py.File(off_path, "r") as off_h5:
-        read_on = hdf5_input_reader(on_h5)
-        read_off = hdf5_input_reader(off_h5)
-        on_image = read_on(plan.image_dataset)
-        off_image = read_off(plan.image_dataset)
-        if len(on_image.shape) != 3 or len(off_image.shape) != 3:
-            raise ValueError(
-                "detector artifact input requires 3D image cubes"
-            )
-        if tuple(on_image.shape) != tuple(off_image.shape):
-            raise ValueError("on/off image shapes do not match")
-        frame_count, detector_height, detector_width = (
-            int(on_image.shape[0]),
-            int(on_image.shape[1]),
-            int(on_image.shape[2]),
-        )
-        if drop_leading >= frame_count:
-            raise ValueError("drop_leading removes all frames")
-
-        sample_count = frame_count - drop_leading
-        if savgol_window > sample_count:
-            raise ValueError(
-                "savgol_window must be less than or equal to usable samples"
-            )
-        delay = np.asarray(
-            read_on(plan.delay_dataset)[drop_leading:],
-            dtype=np.float64,
-        )
-        off_delay = np.asarray(
-            read_off(plan.delay_dataset)[drop_leading:],
-            dtype=np.float64,
-        )
-        if delay.shape != (sample_count,) or off_delay.shape != delay.shape:
-            raise ValueError("delay length does not match image frames")
-        if not np.allclose(delay, off_delay):
-            raise ValueError("on/off delay axes do not match")
-
-        on_norm = np.asarray(
-            read_on(plan.ipm_pair.normalization)[drop_leading:],
-            dtype=np.float64,
-        )
-        off_norm = np.asarray(
-            read_off(plan.ipm_pair.normalization)[drop_leading:],
-            dtype=np.float64,
-        )
-        if on_norm.shape != (sample_count,) or off_norm.shape != (
-            sample_count,
+    try:
+        with (
+            h5py.File(on_path, "r") as on_h5,
+            h5py.File(off_path, "r") as off_h5,
         ):
-            raise ValueError("normalization length does not match frames")
-
-        roi_x, roi_y, roi_width, roi_height = _resolve_roi(
-            roi_lower=roi_lower,
-            roi_dim=roi_dim,
-            detector_width=detector_width,
-            detector_height=detector_height,
-        )
-        if fit_trailing_drop >= sample_count:
-            raise ValueError("fit_trailing_drop removes all samples")
-        padded_length = sample_count // 2
-        if padded_length < 1:
-            raise ValueError("detector artifact run needs at least 2 samples")
-
-        with _open_hdf5_block_reader(
-            mode=hdf5_reader,
-            on_path=on_path,
-            off_path=off_path,
-            image_dataset=plan.image_dataset,
-            on_dataset=on_image,
-            off_dataset=off_image,
-            workers=hdf5_reader_workers,
-        ) as block_reader:
-            normalization_cache_payload = None
-            if normalization_cache is None:
-                full_trace = _full_detector_trace(
-                    block_reader,
-                    on_norm,
-                    off_norm,
-                    detector_height=detector_height,
-                    detector_width=detector_width,
-                    frame_count=frame_count,
-                    drop_leading=drop_leading,
-                    chunk_frames=chunk_frames,
-                )
-                normalization_shift = full_trace["normalization_shift"]
-                if zero_offset_index is None:
-                    zero_result = find_value_drop_position(
-                        delay,
-                        full_trace["ratio_minus_one"],
-                        zero_offset=zero_offset,
-                    )
-                    fit_start = int(zero_result.selected_index)
-                    if fit_start < 0:
-                        raise ValueError(
-                            "zero offset could not be found "
-                            f"({zero_result.status}); pass "
-                            "--zero-offset-index for a diagnostic or "
-                            "cropped run"
-                        )
-                    zero_result_payload = asdict(zero_result)
-                else:
-                    fit_start = int(zero_offset_index)
-                    zero_result_payload = None
-            else:
-                normalization_payload = _load_detector_normalization_cache(
-                    normalization_cache
-                )
-                _validate_detector_normalization_cache(
-                    normalization_payload,
-                    input_identity=input_identity,
-                    schema=plan.schema,
-                    image_dataset=plan.image_dataset,
-                    delay_dataset=plan.delay_dataset,
-                    normalization_dataset=plan.ipm_pair.normalization,
-                    detector_height=detector_height,
-                    detector_width=detector_width,
-                    frame_count=frame_count,
-                    sample_count=sample_count,
-                    drop_leading=drop_leading,
-                    zero_offset=zero_offset,
-                    zero_offset_index=zero_offset_index,
-                    delay=delay,
-                    on_norm=on_norm,
-                    off_norm=off_norm,
-                )
-                cache_manifest = normalization_payload["manifest"]
-                normalization_shift = float(
-                    cache_manifest["normalization_shift"]
-                )
-                fit_start = int(cache_manifest["zero_offset_index"])
-                zero_result_payload = cache_manifest.get("zero_offset_result")
-                normalization_cache_payload = {
-                    "identity": normalization_identity,
-                    "config_hash": cache_manifest.get("config_hash"),
-                }
-            if fit_start < 0 or fit_start + fit_trailing_drop >= sample_count:
+            read_on = hdf5_input_reader(on_h5)
+            read_off = hdf5_input_reader(off_h5)
+            on_image = read_on(plan.image_dataset)
+            off_image = read_off(plan.image_dataset)
+            if len(on_image.shape) != 3 or len(off_image.shape) != 3:
                 raise ValueError(
-                    "zero_offset_index leaves no usable fit samples"
+                    "detector artifact input requires 3D image cubes"
                 )
-            if sample_count - fit_start - fit_trailing_drop < 16:
-                raise ValueError("fit sample window is too short")
+            if tuple(on_image.shape) != tuple(off_image.shape):
+                raise ValueError("on/off image shapes do not match")
+            frame_count, detector_height, detector_width = (
+                int(on_image.shape[0]),
+                int(on_image.shape[1]),
+                int(on_image.shape[2]),
+            )
+            if drop_leading >= frame_count:
+                raise ValueError("drop_leading removes all frames")
 
+            sample_count = frame_count - drop_leading
+            if savgol_window > sample_count:
+                raise ValueError(
+                    "savgol_window must be less than or equal to usable "
+                    "samples"
+                )
+            delay = np.asarray(
+                read_on(plan.delay_dataset)[drop_leading:],
+                dtype=np.float64,
+            )
+            off_delay = np.asarray(
+                read_off(plan.delay_dataset)[drop_leading:],
+                dtype=np.float64,
+            )
             if (
-                fit_backend != "cupy"
-                and sample_count - fit_start - fit_trailing_drop != 798
+                delay.shape != (sample_count,)
+                or off_delay.shape != delay.shape
             ):
+                raise ValueError("delay length does not match image frames")
+            if not np.allclose(delay, off_delay):
+                raise ValueError("on/off delay axes do not match")
+
+            on_norm = np.asarray(
+                read_on(plan.ipm_pair.normalization)[drop_leading:],
+                dtype=np.float64,
+            )
+            off_norm = np.asarray(
+                read_off(plan.ipm_pair.normalization)[drop_leading:],
+                dtype=np.float64,
+            )
+            if on_norm.shape != (sample_count,) or off_norm.shape != (
+                sample_count,
+            ):
+                raise ValueError("normalization length does not match frames")
+
+            roi_x, roi_y, roi_width, roi_height = _resolve_roi(
+                roi_lower=roi_lower,
+                roi_dim=roi_dim,
+                detector_width=detector_width,
+                detector_height=detector_height,
+            )
+            if fit_trailing_drop >= sample_count:
+                raise ValueError("fit_trailing_drop removes all samples")
+            padded_length = sample_count // 2
+            if padded_length < 1:
                 raise ValueError(
-                    "structured fitting requires exactly 798 fitted samples"
+                    "detector artifact run needs at least 2 samples"
                 )
 
-            target_output.parent.mkdir(parents=True, exist_ok=True)
-            staging_dir = tempfile.TemporaryDirectory(
-                prefix=f".{target_output.name}.tmp-",
-                dir=target_output.parent,
-            )
-            output = Path(staging_dir.name)
-            shape = (roi_height, roi_width, padded_length)
-            x_edges = None
-            if artifact_layout == "tile-rows":
-                x_edges = np.append(
-                    np.arange(0, roi_width, tile_shape[0]), roi_width
-                )
-            spectra = create_detector_spectra(output, shape, x_edges=x_edges)
-            freq_all, amp_all, fft_all, fft_freq_all = spectra.values()
-            fit_status = _open_output_array(
-                output / FIT_STATUS_FILE,
-                (roi_height, roi_width),
-                dtype=np.uint8,
-            )
-            _zero_output_arrays(
-                freq_all,
-                amp_all,
-                fft_all,
-                fft_freq_all,
-                fit_status,
-            )
-
-            stats = _RunStats()
-            diagnostics_writer = _FitDiagnosticsWriter(
-                output,
-                fit_diagnostics,
-                schema_version=(
-                    ITERATIVE_FIT_DIAGNOSTICS_SCHEMA_VERSION
-                    if fit_method == "iterative"
-                    else FIT_DIAGNOSTICS_SCHEMA_VERSION
-                ),
-            )
-            if fit_backend == "cupy":
-                fit_tiles = _fit_detector_tiles
-            else:
-                from functools import partial
-
-                from ._detector_structured import fit_structured_tiles
-
-                fit_tiles = partial(
-                    fit_structured_tiles,
-                    root_device=fit_backend.removeprefix("structured-"),
-                    host_workers=structured_host_workers,
-                    root_workers=structured_root_workers,
-                    batch_target=structured_batch_rows,
-                    schedule=structured_schedule,
-                    provenance=structured_provenance,
-                )
-
-            def prepared_tiles():
-                for tile_index, (x0, x1, y0, y1) in enumerate(
-                    _iter_tiles(
-                        roi_x=roi_x,
-                        roi_y=roi_y,
-                        roi_width=roi_width,
-                        roi_height=roi_height,
-                        tile_width=tile_shape[0],
-                        tile_height=tile_shape[1],
-                    )
-                ):
-                    if max_tiles is not None and tile_index >= max_tiles:
-                        break
-                    read_y0, read_y1 = _row_halo_bounds(
-                        y0,
-                        y1,
-                        detector_height=detector_height,
-                        pixels=integrate_pixels,
-                    )
-                    sig_diff = _load_tile_signal(
+            with _open_hdf5_block_reader(
+                mode=hdf5_reader,
+                on_path=on_path,
+                off_path=off_path,
+                image_dataset=plan.image_dataset,
+                on_dataset=on_image,
+                off_dataset=off_image,
+                workers=hdf5_reader_workers,
+            ) as block_reader:
+                normalization_cache_payload = None
+                if normalization_cache is None:
+                    full_trace = _full_detector_trace(
                         block_reader,
                         on_norm,
                         off_norm,
-                        shift=normalization_shift,
+                        detector_height=detector_height,
+                        detector_width=detector_width,
+                        frame_count=frame_count,
                         drop_leading=drop_leading,
-                        x0=x0,
-                        x1=x1,
-                        y0=read_y0,
-                        y1=read_y1,
+                        chunk_frames=chunk_frames,
                     )
-                    skip_rows = excluded_row_mask(y0, y1, exclude_y)
-                    _zero_excluded_signal_rows(
-                        sig_diff,
-                        y0=read_y0,
-                        y1=read_y1,
-                        exclude_y=exclude_y,
+                    normalization_shift = full_trace["normalization_shift"]
+                    if zero_offset_index is None:
+                        zero_result = find_value_drop_position(
+                            delay,
+                            full_trace["ratio_minus_one"],
+                            zero_offset=zero_offset,
+                        )
+                        fit_start = int(zero_result.selected_index)
+                        if fit_start < 0:
+                            raise ValueError(
+                                "zero offset could not be found "
+                                f"({zero_result.status}); pass "
+                                "--zero-offset-index for a diagnostic or "
+                                "cropped run"
+                            )
+                        zero_result_payload = asdict(zero_result)
+                    else:
+                        fit_start = int(zero_offset_index)
+                        zero_result_payload = None
+                else:
+                    normalization_payload = (
+                        _load_detector_normalization_cache(
+                            normalization_cache
+                        )
                     )
-                    # Mask excluded source rows before integrating the halo;
-                    # skip their predictions after cropping back to the tile.
-                    padded_traces_gpu = _integrate_cupy(
-                        cp,
-                        cp.asarray(sig_diff, dtype=cp.float64),
-                        integrate_pixels,
+                    _validate_detector_normalization_cache(
+                        normalization_payload,
+                        input_identity=input_identity,
+                        schema=plan.schema,
+                        image_dataset=plan.image_dataset,
+                        delay_dataset=plan.delay_dataset,
+                        normalization_dataset=plan.ipm_pair.normalization,
+                        detector_height=detector_height,
+                        detector_width=detector_width,
+                        frame_count=frame_count,
+                        sample_count=sample_count,
+                        drop_leading=drop_leading,
+                        zero_offset=zero_offset,
+                        zero_offset_index=zero_offset_index,
+                        delay=delay,
+                        on_norm=on_norm,
+                        off_norm=off_norm,
                     )
-                    crop_start = y0 - read_y0
-                    crop_stop = crop_start + (y1 - y0)
-                    traces_gpu = padded_traces_gpu[:, crop_start:crop_stop]
-                    filtered_gpu = savgol_filter_cupy(
-                        traces_gpu,
-                        savgol_window,
-                        savgol_polyorder,
-                        axis=0,
+                    cache_manifest = normalization_payload["manifest"]
+                    normalization_shift = float(
+                        cache_manifest["normalization_shift"]
                     )
-                    fit_time_gpu = cp.asarray(
-                        delay[fit_start : sample_count - fit_trailing_drop],
-                        dtype=cp.float64,
+                    fit_start = int(cache_manifest["zero_offset_index"])
+                    zero_result_payload = cache_manifest.get(
+                        "zero_offset_result"
                     )
-                    yield _PreparedDetectorTile(
-                        bounds=(x0, x1, y0, y1),
-                        skip_rows=skip_rows,
-                        traces_gpu=filtered_gpu[
-                            fit_start : sample_count - fit_trailing_drop
-                        ],
-                        time_gpu=fit_time_gpu,
+                    normalization_cache_payload = {
+                        "identity": normalization_identity,
+                        "config_hash": cache_manifest.get("config_hash"),
+                    }
+                if (
+                    fit_start < 0
+                    or fit_start + fit_trailing_drop >= sample_count
+                ):
+                    raise ValueError(
+                        "zero_offset_index leaves no usable fit samples"
+                    )
+                if sample_count - fit_start - fit_trailing_drop < 16:
+                    raise ValueError("fit sample window is too short")
+
+                if (
+                    fit_backend != "cupy"
+                    and sample_count - fit_start - fit_trailing_drop != 798
+                ):
+                    raise ValueError(
+                        "structured fitting requires exactly 798 fitted "
+                        "samples"
                     )
 
-            fit_options = {
-                "batch_rows": batch_rows,
-                "components": components,
-                "fit_method": fit_method,
-                "iterative_options": iterative_options,
-                "p2_ridge_alpha": p2_ridge_alpha,
-                "roots_backend": roots_backend,
-                "padded_length": padded_length,
-                "fit_diagnostics": fit_diagnostics,
-            }
-            try:
+                target_resolved.parent.mkdir(parents=True, exist_ok=True)
+                staging_dir = tempfile.TemporaryDirectory(
+                    prefix=f".{target_resolved.name}.tmp-",
+                    dir=target_resolved.parent,
+                )
+                output = Path(staging_dir.name)
+                shape = (roi_height, roi_width, padded_length)
+                x_edges = None
+                if artifact_layout == "tile-rows":
+                    x_edges = np.append(
+                        np.arange(0, roi_width, tile_shape[0]), roi_width
+                    )
+                spectra = create_detector_spectra(
+                    output, shape, x_edges=x_edges
+                )
+                freq_all, amp_all, fft_all, fft_freq_all = spectra.values()
+                fit_status = _open_output_array(
+                    output / FIT_STATUS_FILE,
+                    (roi_height, roi_width),
+                    dtype=np.uint8,
+                )
+                _zero_output_arrays(
+                    freq_all,
+                    amp_all,
+                    fft_all,
+                    fft_freq_all,
+                    fit_status,
+                )
+
+                stats = _RunStats()
+                diagnostics_writer = _FitDiagnosticsWriter(
+                    output,
+                    fit_diagnostics,
+                    schema_version=(
+                        ITERATIVE_FIT_DIAGNOSTICS_SCHEMA_VERSION
+                        if fit_method == "iterative"
+                        else FIT_DIAGNOSTICS_SCHEMA_VERSION
+                    ),
+                )
+                if fit_backend == "cupy":
+                    fit_tiles = _fit_detector_tiles
+                else:
+                    from functools import partial
+
+                    from ._detector_structured import fit_structured_tiles
+
+                    fit_tiles = partial(
+                        fit_structured_tiles,
+                        root_device=fit_backend.removeprefix("structured-"),
+                        host_workers=structured_host_workers,
+                        root_workers=structured_root_workers,
+                        batch_target=structured_batch_rows,
+                        schedule=structured_schedule,
+                        provenance=structured_provenance,
+                    )
+
+                def prepared_tiles():
+                    for tile_index, (x0, x1, y0, y1) in enumerate(
+                        _iter_tiles(
+                            roi_x=roi_x,
+                            roi_y=roi_y,
+                            roi_width=roi_width,
+                            roi_height=roi_height,
+                            tile_width=tile_shape[0],
+                            tile_height=tile_shape[1],
+                        )
+                    ):
+                        if max_tiles is not None and tile_index >= max_tiles:
+                            break
+                        read_y0, read_y1 = _row_halo_bounds(
+                            y0,
+                            y1,
+                            detector_height=detector_height,
+                            pixels=integrate_pixels,
+                        )
+                        sig_diff = _load_tile_signal(
+                            block_reader,
+                            on_norm,
+                            off_norm,
+                            shift=normalization_shift,
+                            drop_leading=drop_leading,
+                            x0=x0,
+                            x1=x1,
+                            y0=read_y0,
+                            y1=read_y1,
+                        )
+                        skip_rows = excluded_row_mask(y0, y1, exclude_y)
+                        _zero_excluded_signal_rows(
+                            sig_diff,
+                            y0=read_y0,
+                            y1=read_y1,
+                            exclude_y=exclude_y,
+                        )
+                        # Mask excluded source rows before integrating the
+                        # halo; skip their predictions after cropping back.
+                        padded_traces_gpu = _integrate_cupy(
+                            cp,
+                            cp.asarray(sig_diff, dtype=cp.float64),
+                            integrate_pixels,
+                        )
+                        crop_start = y0 - read_y0
+                        crop_stop = crop_start + (y1 - y0)
+                        traces_gpu = padded_traces_gpu[
+                            :, crop_start:crop_stop
+                        ]
+                        filtered_gpu = savgol_filter_cupy(
+                            traces_gpu,
+                            savgol_window,
+                            savgol_polyorder,
+                            axis=0,
+                        )
+                        fit_time_gpu = cp.asarray(
+                            delay[
+                                fit_start : sample_count - fit_trailing_drop
+                            ],
+                            dtype=cp.float64,
+                        )
+                        yield _PreparedDetectorTile(
+                            bounds=(x0, x1, y0, y1),
+                            skip_rows=skip_rows,
+                            traces_gpu=filtered_gpu[
+                                fit_start : sample_count - fit_trailing_drop
+                            ],
+                            time_gpu=fit_time_gpu,
+                        )
+
+                fit_options = {
+                    "batch_rows": batch_rows,
+                    "components": components,
+                    "fit_method": fit_method,
+                    "iterative_options": iterative_options,
+                    "p2_ridge_alpha": p2_ridge_alpha,
+                    "roots_backend": roots_backend,
+                    "padded_length": padded_length,
+                    "fit_diagnostics": fit_diagnostics,
+                }
                 with fit_tiles(
                     cp=cp,
                     tiles=prepared_tiles(),
@@ -834,171 +858,172 @@ def build_detector_artifacts_cupy(
                                 stats.filtered_fits += 1
                         stats.processed_tiles += 1
 
-            except BaseException:
-                # Pool exit has drained all owned streams before staging is
-                # removed. Tracebacks may otherwise keep these files alive.
-                diagnostics_writer.close()
-                staging_dir.cleanup()
-                raise
+                for array in (
+                    freq_all,
+                    amp_all,
+                    fft_all,
+                    fft_freq_all,
+                    fit_status,
+                ):
+                    array.flush()
 
-            for array in (
-                freq_all,
-                amp_all,
-                fft_all,
-                fft_freq_all,
-                fit_status,
-            ):
-                array.flush()
+                if stats.raw_fits < 1:
+                    raise RuntimeError(
+                        "detector artifact generation produced no successful "
+                        "row fits"
+                    )
+                if stats.failures > max_fit_failures:
+                    raise RuntimeError(
+                        "detector artifact generation had "
+                        f"{stats.failures} fit failures; allowed "
+                        f"{max_fit_failures}"
+                    )
 
-            if stats.raw_fits < 1:
-                raise RuntimeError(
-                    "detector artifact generation produced no successful "
-                    "row fits"
+                amp_sum = _write_amp_sum_filtered(
+                    output / "amp_all_sum_filtered.npy",
+                    load_detector_array(output / "amp_all.npy"),
+                    amp_threshold=amp_threshold,
                 )
-            if stats.failures > max_fit_failures:
-                raise RuntimeError(
-                    "detector artifact generation had "
-                    f"{stats.failures} fit failures; allowed "
-                    f"{max_fit_failures}"
+                amp_sum.flush()
+                fit_diagnostics_metadata = diagnostics_writer.finalize(
+                    source_identity_sha256=_stable_json_hash(input_identity)
                 )
 
-            amp_sum = _write_amp_sum_filtered(
-                output / "amp_all_sum_filtered.npy",
-                load_detector_array(output / "amp_all.npy"),
-                amp_threshold=amp_threshold,
-            )
-            amp_sum.flush()
-            fit_diagnostics_metadata = diagnostics_writer.finalize(
-                source_identity_sha256=_stable_json_hash(input_identity)
-            )
-
-    elapsed = perf_counter() - start_time
-    runtime = (
-        runtime_metadata(backend="cupy", dtype="float64")
-        if fit_backend == "cupy"
-        else structured_provenance["runtime"]
-    )
-    manifest = {
-        "kind": "xray-detector-artifacts",
-        "manifest_schema_version": (
-            DETECTOR_ARTIFACT_ITERATIVE_MANIFEST_VERSION
-            if fit_method == "iterative"
-            else DETECTOR_ARTIFACT_MANIFEST_VERSION
-        ),
-        "package_version": runtime["package_version"],
-        "backend": fit_backend,
-        "device": runtime["device"],
-        "dtype": runtime["dtype"],
-        "runtime": runtime,
-        "input_identity": input_identity,
-        "normalization_identity": normalization_identity,
-        "schema": plan.schema,
-        "image_dataset": plan.image_dataset,
-        "delay_dataset": plan.delay_dataset,
-        "normalization_dataset": plan.ipm_pair.normalization,
-        "drop_leading": int(drop_leading),
-        "chunk_frames": int(chunk_frames),
-        "fit_trailing_drop": int(fit_trailing_drop),
-        "zero_offset": float(zero_offset),
-        "requested_zero_offset_index": (
-            None if zero_offset_index is None else int(zero_offset_index)
-        ),
-        "zero_offset_index": int(fit_start),
-        "zero_offset_result": zero_result_payload,
-        "normalization_shift": float(normalization_shift),
-        "normalization_cache": normalization_cache_payload,
-        "detector_shape": [int(detector_height), int(detector_width)],
-        "roi_lower": [int(roi_x), int(roi_y)],
-        "roi_dim": [int(roi_width), int(roi_height)],
-        "output_shape": [int(value) for value in shape],
-        "tile_shape": [int(tile_shape[0]), int(tile_shape[1])],
-        "exclude_y": format_y_ranges(exclude_y),
-        "integrate_pixels": int(integrate_pixels),
-        "components": int(components),
-        "p2_ridge_alpha": float(p2_ridge_alpha),
-        "roots_backend": roots_backend
-        if fit_backend == "cupy"
-        else "structured-rds",
-        "batch_rows": bool(batch_rows),
-        "savgol_window": int(savgol_window),
-        "savgol_polyorder": int(savgol_polyorder),
-        "amp_threshold": float(amp_threshold),
-        "max_fit_failures": int(max_fit_failures),
-        "hdf5_reader": hdf5_reader,
-        "hdf5_reader_runtime": _hdf5_reader_runtime(
-            hdf5_reader=hdf5_reader,
-            h5py=h5py,
-        ),
-        "hdf5_reader_workers": int(hdf5_reader_workers),
-        "max_tiles": None if max_tiles is None else int(max_tiles),
-        "processed_tiles": int(stats.processed_tiles),
-        "batched_tiles": int(stats.batched_tiles),
-        "raw_fits": int(stats.raw_fits),
-        "failures": int(stats.failures),
-        "skipped_fits": int(stats.skipped_fits),
-        "filtered_fits": int(stats.filtered_fits),
-        "elapsed_s": float(elapsed),
-        "fit_diagnostics": fit_diagnostics_metadata,
-        "arrays": [f"{name}.npy" for name in DETECTOR_ARRAYS]
-        + [FIT_STATUS_FILE],
-        "fit_status_codes": {
-            "unprocessed": FIT_STATUS_UNPROCESSED,
-            "ok": FIT_STATUS_OK,
-            "skipped": FIT_STATUS_SKIPPED,
-            "failed": FIT_STATUS_FAILED,
-        },
-    }
-    if artifact_layout != "dense":
-        manifest["artifact_layout"] = artifact_layout
-        manifest["spectral_layout"] = SPECTRAL_LAYOUT_FILE
-        manifest["arrays"] = [
-            spectral_path(Path(f"{name}.npy"), artifact_layout).name
-            if name in SPECTRAL_ARRAYS
-            else f"{name}.npy"
-            for name in DETECTOR_ARRAYS
-        ] + [FIT_STATUS_FILE]
-    if fit_backend != "cupy":
-        manifest["structured"] = structured_provenance
-    if fit_method == "iterative":
-        assert iterative_options is not None
-        manifest["fit_method"] = fit_method
-        manifest["iterative_options"] = iterative_options.to_dict()
-        manifest["frequency_semantics"] = (
-            "fitted modal frequencies in cycles per delay unit"
+        elapsed = perf_counter() - start_time
+        runtime = (
+            runtime_metadata(backend="cupy", dtype="float64")
+            if fit_backend == "cupy"
+            else structured_provenance["runtime"]
         )
-    if shard_index is not None:
-        assert shard_count is not None
-        manifest["shard"] = {
-            "index": int(shard_index),
-            "count": int(shard_count),
-            "global_roi_lower": (
-                [int(global_roi_lower[0]), int(global_roi_lower[1])]
-                if global_roi_lower is not None
-                else [int(roi_x), int(roi_y)]
+        manifest = {
+            "kind": "xray-detector-artifacts",
+            "manifest_schema_version": (
+                DETECTOR_ARTIFACT_ITERATIVE_MANIFEST_VERSION
+                if fit_method == "iterative"
+                else DETECTOR_ARTIFACT_MANIFEST_VERSION
             ),
-            "global_roi_dim": (
-                [int(global_roi_dim[0]), int(global_roi_dim[1])]
-                if global_roi_dim is not None
-                else [int(roi_width), int(roi_height)]
+            "package_version": runtime["package_version"],
+            "backend": fit_backend,
+            "device": runtime["device"],
+            "dtype": runtime["dtype"],
+            "runtime": runtime,
+            "input_identity": input_identity,
+            "normalization_identity": normalization_identity,
+            "schema": plan.schema,
+            "image_dataset": plan.image_dataset,
+            "delay_dataset": plan.delay_dataset,
+            "normalization_dataset": plan.ipm_pair.normalization,
+            "drop_leading": int(drop_leading),
+            "chunk_frames": int(chunk_frames),
+            "fit_trailing_drop": int(fit_trailing_drop),
+            "zero_offset": float(zero_offset),
+            "requested_zero_offset_index": (
+                None if zero_offset_index is None else int(zero_offset_index)
             ),
-            "x_range": [int(roi_x), int(roi_x + roi_width)],
+            "zero_offset_index": int(fit_start),
+            "zero_offset_result": zero_result_payload,
+            "normalization_shift": float(normalization_shift),
+            "normalization_cache": normalization_cache_payload,
+            "detector_shape": [int(detector_height), int(detector_width)],
+            "roi_lower": [int(roi_x), int(roi_y)],
+            "roi_dim": [int(roi_width), int(roi_height)],
+            "output_shape": [int(value) for value in shape],
+            "tile_shape": [int(tile_shape[0]), int(tile_shape[1])],
+            "exclude_y": format_y_ranges(exclude_y),
+            "integrate_pixels": int(integrate_pixels),
+            "components": int(components),
+            "p2_ridge_alpha": float(p2_ridge_alpha),
+            "roots_backend": roots_backend
+            if fit_backend == "cupy"
+            else "structured-rds",
+            "batch_rows": bool(batch_rows),
+            "savgol_window": int(savgol_window),
+            "savgol_polyorder": int(savgol_polyorder),
+            "amp_threshold": float(amp_threshold),
+            "max_fit_failures": int(max_fit_failures),
+            "hdf5_reader": hdf5_reader,
+            "hdf5_reader_runtime": _hdf5_reader_runtime(
+                hdf5_reader=hdf5_reader,
+                h5py=h5py,
+            ),
+            "hdf5_reader_workers": int(hdf5_reader_workers),
+            "max_tiles": None if max_tiles is None else int(max_tiles),
+            "processed_tiles": int(stats.processed_tiles),
+            "batched_tiles": int(stats.batched_tiles),
+            "raw_fits": int(stats.raw_fits),
+            "failures": int(stats.failures),
+            "skipped_fits": int(stats.skipped_fits),
+            "filtered_fits": int(stats.filtered_fits),
+            "elapsed_s": float(elapsed),
+            "fit_diagnostics": fit_diagnostics_metadata,
+            "arrays": [f"{name}.npy" for name in DETECTOR_ARRAYS]
+            + [FIT_STATUS_FILE],
+            "fit_status_codes": {
+                "unprocessed": FIT_STATUS_UNPROCESSED,
+                "ok": FIT_STATUS_OK,
+                "skipped": FIT_STATUS_SKIPPED,
+                "failed": FIT_STATUS_FAILED,
+            },
         }
-    manifest["resume_identity"] = detector_artifact_resume_identity(manifest)
-    manifest["config_hash"] = _detector_artifact_config_hash(manifest)
-    manifest["fit_diagnostics"]["artifact_resume_identity"] = manifest[
-        "resume_identity"
-    ]
-    manifest["fit_diagnostics"]["artifact_config_hash"] = manifest[
-        "config_hash"
-    ]
-    manifest_path = output / "manifest.json"
-    manifest_path.write_text(
-        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    _publish_detector_artifact_outputs(output, target_output)
-    if staging_dir is not None:
-        staging_dir.cleanup()
+        if artifact_layout != "dense":
+            manifest["artifact_layout"] = artifact_layout
+            manifest["spectral_layout"] = SPECTRAL_LAYOUT_FILE
+            manifest["arrays"] = [
+                spectral_path(Path(f"{name}.npy"), artifact_layout).name
+                if name in SPECTRAL_ARRAYS
+                else f"{name}.npy"
+                for name in DETECTOR_ARRAYS
+            ] + [FIT_STATUS_FILE]
+        if fit_backend != "cupy":
+            manifest["structured"] = structured_provenance
+        if fit_method == "iterative":
+            assert iterative_options is not None
+            manifest["fit_method"] = fit_method
+            manifest["iterative_options"] = iterative_options.to_dict()
+            manifest["frequency_semantics"] = (
+                "fitted modal frequencies in cycles per delay unit"
+            )
+        if shard_index is not None:
+            assert shard_count is not None
+            manifest["shard"] = {
+                "index": int(shard_index),
+                "count": int(shard_count),
+                "global_roi_lower": (
+                    [int(global_roi_lower[0]), int(global_roi_lower[1])]
+                    if global_roi_lower is not None
+                    else [int(roi_x), int(roi_y)]
+                ),
+                "global_roi_dim": (
+                    [int(global_roi_dim[0]), int(global_roi_dim[1])]
+                    if global_roi_dim is not None
+                    else [int(roi_width), int(roi_height)]
+                ),
+                "x_range": [int(roi_x), int(roi_x + roi_width)],
+            }
+        manifest["resume_identity"] = detector_artifact_resume_identity(
+            manifest
+        )
+        manifest["config_hash"] = _detector_artifact_config_hash(manifest)
+        manifest["fit_diagnostics"]["artifact_resume_identity"] = manifest[
+            "resume_identity"
+        ]
+        manifest["fit_diagnostics"]["artifact_config_hash"] = manifest[
+            "config_hash"
+        ]
+        manifest_path = output / "manifest.json"
+        manifest_path.write_text(
+            json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        _publish_detector_artifact_outputs(output, target_output)
+    finally:
+        # Inner `with fit_tiles(...)` exits before this block, draining all
+        # owned streams before staging is removed. Close streams explicitly
+        # because tracebacks may otherwise keep these files alive.
+        if diagnostics_writer is not None:
+            diagnostics_writer.close()
+        if staging_dir is not None:
+            staging_dir.cleanup()
     output = target_output
     manifest_path = target_output / "manifest.json"
 
@@ -1147,95 +1172,105 @@ def write_detector_artifact_normalization(
         raise ValueError("zero_offset_index is outside usable samples")
 
     output = Path(output_dir)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    staging_dir = tempfile.TemporaryDirectory(
-        prefix=f".{output.name}.tmp-",
-        dir=output.parent,
-    )
-    staging = Path(staging_dir.name)
-    cache_path = staging / NORMALIZATION_CACHE_FILE
-    manifest_path = staging / NORMALIZATION_MANIFEST_FILE
-    np.savez(
-        cache_path,
-        delay=delay,
-        on_norm=on_norm,
-        off_norm=off_norm,
-        ratio_minus_one=full_trace["ratio_minus_one"],
-    )
-    runtime = runtime_metadata(
-        backend="numpy",
-        device="cpu",
-        dtype=str(on_norm.dtype),
-    )
-    manifest = {
-        "kind": "xray-detector-artifact-normalization",
-        "manifest_schema_version": DETECTOR_NORMALIZATION_MANIFEST_VERSION,
-        "package_version": runtime["package_version"],
-        "backend": "numpy",
-        "device": runtime["device"],
-        "dtype": runtime["dtype"],
-        "runtime": runtime,
-        "input_identity": input_identity,
-        "normalization_identity": {"kind": "computed-from-input"},
-        "schema": plan.schema,
-        "image_dataset": plan.image_dataset,
-        "delay_dataset": plan.delay_dataset,
-        "normalization_dataset": plan.ipm_pair.normalization,
-        "drop_leading": int(drop_leading),
-        "chunk_frames": int(chunk_frames),
-        "zero_offset": float(zero_offset),
-        "zero_offset_index": int(fit_start),
-        "zero_offset_result": zero_result_payload,
-        "normalization_shift": float(full_trace["normalization_shift"]),
-        "detector_shape": [int(detector_height), int(detector_width)],
-        "frame_count": int(frame_count),
-        "sample_count": int(sample_count),
-        "hdf5_reader": hdf5_reader,
-        "hdf5_reader_runtime": _hdf5_reader_runtime(
-            hdf5_reader=hdf5_reader,
-            h5py=h5py,
-        ),
-        "hdf5_reader_workers": int(hdf5_reader_workers),
-        "arrays": [NORMALIZATION_CACHE_FILE],
-    }
-    manifest["config_hash"] = _stable_json_hash(
-        {
-            key: manifest[key]
-            for key in (
-                "kind",
-                "manifest_schema_version",
-                "package_version",
-                "backend",
-                "dtype",
-                "input_identity",
-                "normalization_identity",
-                "schema",
-                "image_dataset",
-                "delay_dataset",
-                "normalization_dataset",
-                "drop_leading",
-                "chunk_frames",
-                "zero_offset",
-                "zero_offset_index",
-                "normalization_shift",
-                "detector_shape",
-                "frame_count",
-                "sample_count",
-                "hdf5_reader",
-                "hdf5_reader_runtime",
-                "hdf5_reader_workers",
-            )
+    output_resolved = _resolve_publish_target(output)
+    output_resolved.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        prefix=f".{output_resolved.name}.tmp-",
+        dir=output_resolved.parent,
+    ) as staging_name:
+        staging = Path(staging_name)
+        cache_path = staging / NORMALIZATION_CACHE_FILE
+        manifest_path = staging / NORMALIZATION_MANIFEST_FILE
+        np.savez(
+            cache_path,
+            delay=delay,
+            on_norm=on_norm,
+            off_norm=off_norm,
+            ratio_minus_one=full_trace["ratio_minus_one"],
+        )
+        runtime = runtime_metadata(
+            backend="numpy",
+            device="cpu",
+            dtype=str(on_norm.dtype),
+        )
+        manifest = {
+            "kind": "xray-detector-artifact-normalization",
+            "manifest_schema_version": (
+                DETECTOR_NORMALIZATION_MANIFEST_VERSION
+            ),
+            "package_version": runtime["package_version"],
+            "backend": "numpy",
+            "device": runtime["device"],
+            "dtype": runtime["dtype"],
+            "runtime": runtime,
+            "input_identity": input_identity,
+            "normalization_identity": {"kind": "computed-from-input"},
+            "schema": plan.schema,
+            "image_dataset": plan.image_dataset,
+            "delay_dataset": plan.delay_dataset,
+            "normalization_dataset": plan.ipm_pair.normalization,
+            "drop_leading": int(drop_leading),
+            "chunk_frames": int(chunk_frames),
+            "zero_offset": float(zero_offset),
+            "zero_offset_index": int(fit_start),
+            "zero_offset_result": zero_result_payload,
+            "normalization_shift": float(full_trace["normalization_shift"]),
+            "detector_shape": [int(detector_height), int(detector_width)],
+            "frame_count": int(frame_count),
+            "sample_count": int(sample_count),
+            "hdf5_reader": hdf5_reader,
+            "hdf5_reader_runtime": _hdf5_reader_runtime(
+                hdf5_reader=hdf5_reader,
+                h5py=h5py,
+            ),
+            "hdf5_reader_workers": int(hdf5_reader_workers),
+            "arrays": [NORMALIZATION_CACHE_FILE],
         }
-    )
-    manifest_path.write_text(
-        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    output.mkdir(parents=True, exist_ok=True)
-    for name in (NORMALIZATION_CACHE_FILE, NORMALIZATION_MANIFEST_FILE):
-        (output / name).unlink(missing_ok=True)
-        shutil.move(str(staging / name), str(output / name))
-    staging_dir.cleanup()
+        manifest["config_hash"] = _stable_json_hash(
+            {
+                key: manifest[key]
+                for key in (
+                    "kind",
+                    "manifest_schema_version",
+                    "package_version",
+                    "backend",
+                    "dtype",
+                    "input_identity",
+                    "normalization_identity",
+                    "schema",
+                    "image_dataset",
+                    "delay_dataset",
+                    "normalization_dataset",
+                    "drop_leading",
+                    "chunk_frames",
+                    "zero_offset",
+                    "zero_offset_index",
+                    "normalization_shift",
+                    "detector_shape",
+                    "frame_count",
+                    "sample_count",
+                    "hdf5_reader",
+                    "hdf5_reader_runtime",
+                    "hdf5_reader_workers",
+                )
+            }
+        )
+        manifest_path.write_text(
+            json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        _publish_owned_files(
+            staging,
+            output,
+            owned_names=(
+                NORMALIZATION_MANIFEST_FILE,
+                NORMALIZATION_CACHE_FILE,
+            ),
+            install_names=(
+                NORMALIZATION_CACHE_FILE,
+                NORMALIZATION_MANIFEST_FILE,
+            ),
+        )
 
     elapsed = perf_counter() - start_time
     return DetectorNormalizationResult(
@@ -1282,187 +1317,202 @@ def merge_detector_artifact_shards(
     shape = (global_height, global_width, depth)
 
     target_output = Path(output_dir)
-    target_output.parent.mkdir(parents=True, exist_ok=True)
+    target_resolved = _resolve_publish_target(target_output)
+    target_resolved.parent.mkdir(parents=True, exist_ok=True)
     staging_dir = tempfile.TemporaryDirectory(
-        prefix=f".{target_output.name}.tmp-",
-        dir=target_output.parent,
+        prefix=f".{target_resolved.name}.tmp-",
+        dir=target_resolved.parent,
     )
-    output = Path(staging_dir.name)
-    x_edges = None
-    if first.get("artifact_layout", "dense") == "tile-rows":
-        boundaries = [0]
-        for shard in shards:
-            _shape, edges = read_spectral_layout(shard["path"])
-            boundaries.extend((edges[1:] + boundaries[-1]).tolist())
-        x_edges = np.asarray(boundaries, dtype=np.int64)
-    arrays = {
-        **create_detector_spectra(output, shape, x_edges=x_edges),
-        "amp_all_sum_filtered": _open_output_array(
-            output / "amp_all_sum_filtered.npy",
-            (global_height, global_width),
-        ),
-        FIT_STATUS_FILE: _open_output_array(
-            output / FIT_STATUS_FILE,
-            (global_height, global_width),
-            dtype=np.uint8,
-        ),
-    }
-    _zero_output_arrays(*arrays.values())
+    try:
+        output = Path(staging_dir.name)
+        x_edges = None
+        if first.get("artifact_layout", "dense") == "tile-rows":
+            boundaries = [0]
+            for shard in shards:
+                _shape, edges = read_spectral_layout(shard["path"])
+                boundaries.extend((edges[1:] + boundaries[-1]).tolist())
+            x_edges = np.asarray(boundaries, dtype=np.int64)
+        arrays = {
+            **create_detector_spectra(output, shape, x_edges=x_edges),
+            "amp_all_sum_filtered": _open_output_array(
+                output / "amp_all_sum_filtered.npy",
+                (global_height, global_width),
+            ),
+            FIT_STATUS_FILE: _open_output_array(
+                output / FIT_STATUS_FILE,
+                (global_height, global_width),
+                dtype=np.uint8,
+            ),
+        }
+        _zero_output_arrays(*arrays.values())
 
-    origin_x, _origin_y = global_roi_lower
-    spectral_offset = 0
-    for shard in shards:
-        manifest = shard["manifest"]
-        shard_path = shard["path"]
-        shard_x = int(manifest["roi_lower"][0])
-        shard_width = int(manifest["roi_dim"][0])
-        output_x = slice(shard_x - origin_x, shard_x - origin_x + shard_width)
-        for name in ("freq_all", "amp_all", "fft_all", "fft_freq_all"):
-            source = load_detector_array(shard_path / f"{name}.npy")
-            spectral_x = output_x
-            if isinstance(source, TileRowArray):
-                source = source.values
-                spectral_x = slice(
-                    spectral_offset, spectral_offset + source.shape[1]
-                )
-            target = arrays[name]
+        origin_x, _origin_y = global_roi_lower
+        spectral_offset = 0
+        for shard in shards:
+            manifest = shard["manifest"]
+            shard_path = shard["path"]
+            shard_x = int(manifest["roi_lower"][0])
+            shard_width = int(manifest["roi_dim"][0])
+            output_x = slice(
+                shard_x - origin_x, shard_x - origin_x + shard_width
+            )
+            for name in ("freq_all", "amp_all", "fft_all", "fft_freq_all"):
+                source = load_detector_array(shard_path / f"{name}.npy")
+                spectral_x = output_x
+                if isinstance(source, TileRowArray):
+                    source = source.values
+                    spectral_x = slice(
+                        spectral_offset, spectral_offset + source.shape[1]
+                    )
+                target = arrays[name]
+                for start in range(0, global_height, chunk_rows):
+                    stop = min(global_height, start + chunk_rows)
+                    target[start:stop, spectral_x, :] = source[
+                        start:stop, :, :
+                    ]
+            spectral_offset += source.shape[1]
+            source_2d = np.load(
+                shard_path / "amp_all_sum_filtered.npy",
+                mmap_mode="r",
+            )
+            status_source = np.load(
+                shard_path / FIT_STATUS_FILE,
+                mmap_mode="r",
+            )
             for start in range(0, global_height, chunk_rows):
                 stop = min(global_height, start + chunk_rows)
-                target[start:stop, spectral_x, :] = source[start:stop, :, :]
-        spectral_offset += source.shape[1]
-        source_2d = np.load(
-            shard_path / "amp_all_sum_filtered.npy",
-            mmap_mode="r",
-        )
-        status_source = np.load(
-            shard_path / FIT_STATUS_FILE,
-            mmap_mode="r",
-        )
-        for start in range(0, global_height, chunk_rows):
-            stop = min(global_height, start + chunk_rows)
-            arrays["amp_all_sum_filtered"][start:stop, output_x] = source_2d[
-                start:stop, :
-            ]
-            arrays[FIT_STATUS_FILE][start:stop, output_x] = status_source[
-                start:stop, :
-            ]
+                arrays["amp_all_sum_filtered"][start:stop, output_x] = (
+                    source_2d[start:stop, :]
+                )
+                arrays[FIT_STATUS_FILE][start:stop, output_x] = status_source[
+                    start:stop, :
+                ]
 
-    for array in arrays.values():
-        array.flush()
+        for array in arrays.values():
+            array.flush()
 
-    fit_diagnostics_metadata = None
-    if int(first.get("manifest_schema_version", 1)) >= 2:
-        fit_diagnostics_metadata = _merge_fit_diagnostic_shards(
-            shards=shards,
-            output=output,
-            input_identity=first["input_identity"],
-        )
+        fit_diagnostics_metadata = None
+        if int(first.get("manifest_schema_version", 1)) >= 2:
+            fit_diagnostics_metadata = _merge_fit_diagnostic_shards(
+                shards=shards,
+                output=output,
+                input_identity=first["input_identity"],
+            )
 
-    shard_elapsed = float(
-        sum(float(item["manifest"].get("elapsed_s", 0.0)) for item in shards)
-    )
-    merge_elapsed = perf_counter() - start_time
-    manifest = dict(first)
-    manifest.update(
-        {
-            "artifact_role": "merged-shards",
-            "roi_lower": [int(global_roi_lower[0]), int(global_roi_lower[1])],
-            "roi_dim": [int(global_width), int(global_height)],
-            "output_shape": [int(value) for value in shape],
-            "processed_tiles": int(
-                sum(
-                    int(item["manifest"].get("processed_tiles", 0))
-                    for item in shards
-                )
-            ),
-            "batched_tiles": int(
-                sum(
-                    int(item["manifest"].get("batched_tiles", 0))
-                    for item in shards
-                )
-            ),
-            "raw_fits": int(
-                sum(
-                    int(item["manifest"].get("raw_fits", 0))
-                    for item in shards
-                )
-            ),
-            "failures": int(
-                sum(
-                    int(item["manifest"].get("failures", 0))
-                    for item in shards
-                )
-            ),
-            "skipped_fits": int(
-                sum(
-                    int(item["manifest"].get("skipped_fits", 0))
-                    for item in shards
-                )
-            ),
-            "filtered_fits": int(
-                sum(
-                    int(item["manifest"].get("filtered_fits", 0))
-                    for item in shards
-                )
-            ),
-            "elapsed_s": float(shard_elapsed),
-            "merge_elapsed_s": float(merge_elapsed),
-            "shard": None,
-            "merged_from_shards": [
-                {
-                    "label": (
-                        f"shard-{int(item['manifest']['shard']['index']):04d}"
-                    ),
-                    "source_path_sha256": sha256(
-                        str(item["path"].resolve()).encode("utf-8")
-                    ).hexdigest(),
-                    "manifest_sha256": sha256(
-                        (item["path"] / "manifest.json").read_bytes()
-                    ).hexdigest(),
-                    "index": int(item["manifest"]["shard"]["index"]),
-                    "roi_lower": item["manifest"]["roi_lower"],
-                    "roi_dim": item["manifest"]["roi_dim"],
-                    "elapsed_s": float(
-                        item["manifest"].get("elapsed_s", 0.0)
-                    ),
-                }
+        shard_elapsed = float(
+            sum(
+                float(item["manifest"].get("elapsed_s", 0.0))
                 for item in shards
-            ],
-            "shard_runtimes": [
-                {
-                    "index": int(item["manifest"]["shard"]["index"]),
-                    "runtime": item["manifest"].get("runtime"),
-                }
-                for item in shards
-            ],
-            "shard_count": int(len(shards)),
-        }
-    )
-    if x_edges is not None:
-        manifest["spectral_layout"] = SPECTRAL_LAYOUT_FILE
-        manifest["arrays"] = [
-            spectral_path(Path(f"{name}.npy"), "tile-rows").name
-            if name in SPECTRAL_ARRAYS
-            else f"{name}.npy"
-            for name in DETECTOR_ARRAYS
-        ] + [FIT_STATUS_FILE]
-    if fit_diagnostics_metadata is not None:
-        manifest["fit_diagnostics"] = fit_diagnostics_metadata
-    manifest["resume_identity"] = detector_artifact_resume_identity(manifest)
-    manifest["config_hash"] = _detector_artifact_config_hash(manifest)
-    if fit_diagnostics_metadata is not None:
-        manifest["fit_diagnostics"]["artifact_resume_identity"] = manifest[
-            "resume_identity"
-        ]
-        manifest["fit_diagnostics"]["artifact_config_hash"] = manifest[
-            "config_hash"
-        ]
-    (output / "manifest.json").write_text(
-        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    _publish_detector_artifact_outputs(output, target_output)
-    staging_dir.cleanup()
+            )
+        )
+        merge_elapsed = perf_counter() - start_time
+        manifest = dict(first)
+        manifest.update(
+            {
+                "artifact_role": "merged-shards",
+                "roi_lower": [
+                    int(global_roi_lower[0]),
+                    int(global_roi_lower[1]),
+                ],
+                "roi_dim": [int(global_width), int(global_height)],
+                "output_shape": [int(value) for value in shape],
+                "processed_tiles": int(
+                    sum(
+                        int(item["manifest"].get("processed_tiles", 0))
+                        for item in shards
+                    )
+                ),
+                "batched_tiles": int(
+                    sum(
+                        int(item["manifest"].get("batched_tiles", 0))
+                        for item in shards
+                    )
+                ),
+                "raw_fits": int(
+                    sum(
+                        int(item["manifest"].get("raw_fits", 0))
+                        for item in shards
+                    )
+                ),
+                "failures": int(
+                    sum(
+                        int(item["manifest"].get("failures", 0))
+                        for item in shards
+                    )
+                ),
+                "skipped_fits": int(
+                    sum(
+                        int(item["manifest"].get("skipped_fits", 0))
+                        for item in shards
+                    )
+                ),
+                "filtered_fits": int(
+                    sum(
+                        int(item["manifest"].get("filtered_fits", 0))
+                        for item in shards
+                    )
+                ),
+                "elapsed_s": float(shard_elapsed),
+                "merge_elapsed_s": float(merge_elapsed),
+                "shard": None,
+                "merged_from_shards": [
+                    {
+                        "label": (
+                            f"shard-{int(item['manifest']['shard']['index']):04d}"
+                        ),
+                        "source_path_sha256": sha256(
+                            str(item["path"].resolve()).encode("utf-8")
+                        ).hexdigest(),
+                        "manifest_sha256": sha256(
+                            (item["path"] / "manifest.json").read_bytes()
+                        ).hexdigest(),
+                        "index": int(item["manifest"]["shard"]["index"]),
+                        "roi_lower": item["manifest"]["roi_lower"],
+                        "roi_dim": item["manifest"]["roi_dim"],
+                        "elapsed_s": float(
+                            item["manifest"].get("elapsed_s", 0.0)
+                        ),
+                    }
+                    for item in shards
+                ],
+                "shard_runtimes": [
+                    {
+                        "index": int(item["manifest"]["shard"]["index"]),
+                        "runtime": item["manifest"].get("runtime"),
+                    }
+                    for item in shards
+                ],
+                "shard_count": int(len(shards)),
+            }
+        )
+        if x_edges is not None:
+            manifest["spectral_layout"] = SPECTRAL_LAYOUT_FILE
+            manifest["arrays"] = [
+                spectral_path(Path(f"{name}.npy"), "tile-rows").name
+                if name in SPECTRAL_ARRAYS
+                else f"{name}.npy"
+                for name in DETECTOR_ARRAYS
+            ] + [FIT_STATUS_FILE]
+        if fit_diagnostics_metadata is not None:
+            manifest["fit_diagnostics"] = fit_diagnostics_metadata
+        manifest["resume_identity"] = detector_artifact_resume_identity(
+            manifest
+        )
+        manifest["config_hash"] = _detector_artifact_config_hash(manifest)
+        if fit_diagnostics_metadata is not None:
+            manifest["fit_diagnostics"]["artifact_resume_identity"] = (
+                manifest["resume_identity"]
+            )
+            manifest["fit_diagnostics"]["artifact_config_hash"] = manifest[
+                "config_hash"
+            ]
+        (output / "manifest.json").write_text(
+            json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        _publish_detector_artifact_outputs(output, target_output)
+    finally:
+        staging_dir.cleanup()
 
     return DetectorArtifactMergeResult(
         output_dir=target_output,
@@ -3864,17 +3914,27 @@ def _file_content_hash(path: Path, *, size: int) -> tuple[str, str]:
     return "sampled", digest.hexdigest()
 
 
-def _clear_detector_artifact_outputs(output: Path) -> None:
-    for name in DETECTOR_ARRAYS:
-        (output / f"{name}.npy").unlink(missing_ok=True)
-    for name in SPECTRAL_ARRAYS:
-        spectral_path(output / f"{name}.npy", "tile-rows").unlink(
-            missing_ok=True
-        )
-    (output / SPECTRAL_LAYOUT_FILE).unlink(missing_ok=True)
-    (output / FIT_STATUS_FILE).unlink(missing_ok=True)
-    (output / FIT_DIAGNOSTICS_FILE).unlink(missing_ok=True)
-    (output / "manifest.json").unlink(missing_ok=True)
+def _resolve_publish_target(target: Path) -> Path:
+    resolved = target.resolve()
+    if resolved == resolved.parent:
+        raise ValueError(f"cannot publish into filesystem root: {target}")
+    return resolved
+
+
+def _owned_detector_artifact_names() -> tuple[str, ...]:
+    # Back up manifest.json first so rollback restores it last, keeping
+    # readers from seeing a manifest pointing at missing arrays.
+    return (
+        "manifest.json",
+        *(f"{name}.npy" for name in DETECTOR_ARRAYS),
+        *(
+            spectral_path(Path(f"{name}.npy"), "tile-rows").name
+            for name in SPECTRAL_ARRAYS
+        ),
+        SPECTRAL_LAYOUT_FILE,
+        FIT_STATUS_FILE,
+        FIT_DIAGNOSTICS_FILE,
+    )
 
 
 def _zero_excluded_signal_rows(
@@ -3891,23 +3951,98 @@ def _zero_excluded_signal_rows(
         signal[:, mask] = 0.0
 
 
+def _publish_owned_files(
+    source: Path,
+    target: Path,
+    *,
+    owned_names: tuple[str, ...],
+    install_names: tuple[str, ...],
+) -> None:
+    target_resolved = _resolve_publish_target(target)
+    if source.resolve() == target_resolved:
+        raise ValueError(
+            f"publish source and target must differ: {target_resolved}"
+        )
+    for name in install_names:
+        source_path = source / name
+        if not source_path.exists():
+            raise FileNotFoundError(
+                2, "No such file or directory", str(source_path)
+            )
+        if source_path.is_dir() and not source_path.is_symlink():
+            raise IsADirectoryError(
+                f"expected file path, found directory: {source_path}"
+            )
+    target_resolved.mkdir(parents=True, exist_ok=True)
+    for name in owned_names:
+        existing = target_resolved / name
+        if existing.is_dir() and not existing.is_symlink():
+            raise IsADirectoryError(
+                f"expected file path, found directory: {existing}"
+            )
+
+    backup_dir = Path(
+        tempfile.mkdtemp(
+            prefix=f".{target_resolved.name}.backup-",
+            dir=target_resolved.parent,
+        )
+    )
+    backed_up: list[str] = []
+    installed: list[str] = []
+    try:
+        for name in owned_names:
+            existing = target_resolved / name
+            if existing.exists() or existing.is_symlink():
+                shutil.move(str(existing), str(backup_dir / name))
+                backed_up.append(name)
+        for name in install_names:
+            installed.append(name)
+            shutil.move(str(source / name), str(target_resolved / name))
+    except BaseException as exc:
+        rollback_failed = False
+        for name in reversed(installed):
+            try:
+                (target_resolved / name).unlink(missing_ok=True)
+            except BaseException:
+                rollback_failed = True
+        for name in reversed(backed_up):
+            try:
+                shutil.move(
+                    str(backup_dir / name), str(target_resolved / name)
+                )
+            except BaseException:
+                rollback_failed = True
+        if rollback_failed:
+            exc.add_note(
+                "rollback incomplete; prior outputs preserved in "
+                f"{backup_dir}"
+            )
+        else:
+            shutil.rmtree(backup_dir, ignore_errors=True)
+        raise
+    shutil.rmtree(backup_dir, ignore_errors=True)
+
+
 def _publish_detector_artifact_outputs(source: Path, target: Path) -> None:
-    target.mkdir(parents=True, exist_ok=True)
-    _clear_detector_artifact_outputs(target)
+    install_names: list[str] = []
     for name in DETECTOR_ARRAYS:
         source_path = source / f"{name}.npy"
         if name in SPECTRAL_ARRAYS and not source_path.exists():
             source_path = spectral_path(source_path, "tile-rows")
-        shutil.move(str(source_path), str(target / source_path.name))
-    layout_path = source / SPECTRAL_LAYOUT_FILE
-    if layout_path.exists():
-        shutil.move(str(layout_path), str(target / SPECTRAL_LAYOUT_FILE))
-    shutil.move(str(source / FIT_STATUS_FILE), str(target / FIT_STATUS_FILE))
-    diagnostics_path = source / FIT_DIAGNOSTICS_FILE
-    if diagnostics_path.exists():
-        shutil.move(str(diagnostics_path), str(target / FIT_DIAGNOSTICS_FILE))
+        install_names.append(source_path.name)
+    if (source / SPECTRAL_LAYOUT_FILE).exists():
+        install_names.append(SPECTRAL_LAYOUT_FILE)
+    install_names.append(FIT_STATUS_FILE)
+    if (source / FIT_DIAGNOSTICS_FILE).exists():
+        install_names.append(FIT_DIAGNOSTICS_FILE)
     # The manifest is the completeness marker and is published last.
-    shutil.move(str(source / "manifest.json"), str(target / "manifest.json"))
+    install_names.append("manifest.json")
+    _publish_owned_files(
+        source,
+        target,
+        owned_names=_owned_detector_artifact_names(),
+        install_names=tuple(install_names),
+    )
 
 
 def _write_npz_atomic(path: Path, arrays: dict[str, np.ndarray]) -> None:
